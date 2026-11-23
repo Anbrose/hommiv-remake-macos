@@ -528,6 +528,7 @@ extension Battle {
                     continue
                 }
                 apply(effectSpell, to: t, power: p)
+                if spell == 116 { t.adventureEffects.insert(53) }   // Immortality lasts on the member past the battle (0x619dcf)
                 if effectSpell == 73 { t.leechedBy = u.id }
                 if effectSpell != 54 { events.append(.spellHit(unit: t.id, spell: effectSpell, damage: 0, killed: 0, left: t.stats.count)) }
             }

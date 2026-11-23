@@ -174,21 +174,29 @@ extension Renderer {
         })
     }
 
+    /// What the army's heroes keep from the battle: the spell points left, their adventure spells.
+    private func keepHeroState(_ h: Hero, _ b: Battle, side: Int) {
+        for (hh, u) in zip(h.members, b.units.filter { $0.side == side && $0.stats.isHero }) {
+            if let c = u.caster { hh.spellPoints = c.spellPoints }
+            hh.adventureEffects = u.adventureEffects
+        }
+    }
     /// Leave the combat screen and apply the result to the map.
     func closeCombat() {
         defer { combat?.releaseBattleSprites() }
         if let cs = combat, let b = cs.battle, let g = game, let h = cs.hero, let town = cs.siegeTown {   // a siege
             let won = b.finished ?? false
-            for (hh, u) in zip(h.members, b.units.filter { $0.side == 0 && $0.stats.isHero }) { if let c = u.caster { hh.spellPoints = c.spellPoints } }
-            func survivors(_ side: Int) -> [Hero.Stack] { b.units.filter { $0.side == side && !$0.stats.isHero && $0.alive && !$0.summoned }.map { Hero.Stack(creature: $0.keyword, count: $0.stats.count) } }
+            keepHeroState(h, b, side: 0)
+            func survivors(_ side: Int) -> [Hero.Stack] { b.survivingStacks(side) }
             g.finishSiege(hero: h, town: town, won: won, army: survivors(0), garrison: survivors(1), value: b.experience)
             cs.battle = nil; cs.siegeTown = nil
             return
         }
         if let cs = combat, let b = cs.battle, let g = game, let h = cs.hero, let e = cs.enemy {   // an enemy hero's army
             let won = b.finished ?? false
-            for (hh, u) in zip(h.members, b.units.filter { $0.side == 0 && $0.stats.isHero }) { if let c = u.caster { hh.spellPoints = c.spellPoints } }
-            func survivors(_ side: Int) -> [Hero.Stack] { b.units.filter { $0.side == side && !$0.stats.isHero && $0.alive && !$0.summoned }.map { Hero.Stack(creature: $0.keyword, count: $0.stats.count) } }
+            keepHeroState(h, b, side: 0)
+            keepHeroState(e, b, side: 1)
+            func survivors(_ side: Int) -> [Hero.Stack] { b.survivingStacks(side) }
             if cs.surrendered, let town = cs.retreatTown {   // the army returns to the town whole
                 let army = survivors(0)
                 g.retreat(hero: h, monsterAt: g.monsters.count, monstersLeft: 0, to: town)
@@ -209,8 +217,8 @@ extension Renderer {
         }
         let won = b.finished ?? false
         // the heroes keep the spell points they have left; summoned stacks go
-        for (hh, u) in zip(h.members, b.units.filter { $0.side == 0 && $0.stats.isHero }) { if let c = u.caster { hh.spellPoints = c.spellPoints } }
-        let army = b.units.filter { $0.side == 0 && !$0.stats.isHero && $0.alive && !$0.summoned }.map { Hero.Stack(creature: $0.keyword, count: $0.stats.count) }
+        keepHeroState(h, b, side: 0)
+        let army = b.survivingStacks(0)
         let left = b.units.first { $0.side == 1 }?.stats.count ?? 0
         g.finishBattle(hero: h, monsterAt: cs.monsterIndex, p, won: won, army: army, monstersLeft: left, experience: b.experience, rounds: b.round)
         cs.battle = nil

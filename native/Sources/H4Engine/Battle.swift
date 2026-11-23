@@ -64,6 +64,10 @@ public final class Battle {
         /// Magic Leech: the stack that cast it, fed by this one's casts.
         public var leechedBy: Int? = nil
         var deathHandled = false
+        /// The adventure spells its army member keeps after the battle (the member's bitset +0x84):
+        /// all but Guardian Angel go as the battle starts (0x5eb835); Guardian Angel goes when it
+        /// saves the stack (0x5f51b7), and casting Immortality in battle gives it (0x619dec).
+        public var adventureEffects: Set<Int> = []
         /// Its turn is lost: Blind, Stun, Terror, Confusion, Frozen.
         public var disabled: Bool { stunned > 0 || frozen > 0 || blind > 0 || durations[180] != nil || durations[21] != nil || durations[174] != nil }
         public var alive: Bool { stats.alive }
@@ -100,6 +104,7 @@ public final class Battle {
             public var powers: [Int: Int]
             public var martyr, leechedBy: Int?
             public var deathHandled: Bool
+            public var adventureEffects: Set<Int>? = nil   // (absent in older saves)
         }
         public var saved: Saved {
             Saved(id: id, side: side, stats: stats, keyword: keyword, actor: actor, modelOverride: modelOverride, size: size, move: move, shots: shots,
@@ -107,7 +112,8 @@ public final class Battle {
                   moraleChecked: moraleChecked, goodMorale: goodMorale, badMorale: badMorale, moved: moved, initialCount: initialCount,
                   durations: durations, blocking: blocking, pendingDamage: pendingDamage, poison: poison, plague: plague, regeneration: regeneration,
                   turnStarted: turnStarted, boundBy: boundBy, hypnotized: hypnotized, caster: caster, summoned: summoned, summonedBy: summonedBy,
-                  permanentlyLost: permanentlyLost, powers: powers, martyr: martyr, leechedBy: leechedBy, deathHandled: deathHandled)
+                  permanentlyLost: permanentlyLost, powers: powers, martyr: martyr, leechedBy: leechedBy, deathHandled: deathHandled,
+                  adventureEffects: adventureEffects.isEmpty ? nil : adventureEffects)
         }
         init(saved s: Saved) {
             id = s.id; side = s.side; stats = s.stats; keyword = s.keyword; actor = s.actor; modelOverride = s.modelOverride; size = s.size
@@ -117,6 +123,7 @@ public final class Battle {
             poison = s.poison; plague = s.plague; regeneration = s.regeneration; turnStarted = s.turnStarted; boundBy = s.boundBy
             hypnotized = s.hypnotized; caster = s.caster; summoned = s.summoned; summonedBy = s.summonedBy; permanentlyLost = s.permanentlyLost
             powers = s.powers; martyr = s.martyr; leechedBy = s.leechedBy; deathHandled = s.deathHandled
+            adventureEffects = s.adventureEffects ?? []
         }
     }
 
@@ -125,9 +132,11 @@ public final class Battle {
         /// The army slot (0...6) the stack sits in; it picks the deployment cell.
         public var slot: Int
         public var caster: Caster? = nil
-        public init(stats: Combatant, keyword: String, actor: String, size: Int, move: Int, shots: Int, slot: Int = -1, caster: Caster? = nil) {
+        /// The army member's adventure spells (Hero.adventureEffects / Hero.Stack.adventureEffects).
+        public var adventureEffects: Set<Int> = []
+        public init(stats: Combatant, keyword: String, actor: String, size: Int, move: Int, shots: Int, slot: Int = -1, caster: Caster? = nil, adventureEffects: Set<Int> = []) {
             self.stats = stats; self.keyword = keyword; self.actor = actor; self.size = size; self.move = move; self.shots = shots; self.slot = slot
-            self.caster = caster
+            self.caster = caster; self.adventureEffects = adventureEffects
         }
     }
 
@@ -188,6 +197,11 @@ public final class Battle {
     public private(set) var finished: Bool? = nil
     var rng: GameRandom
 
+    /// A side's living stacks as the army keeps them (summoned ones go), with their members'
+    /// adventure spells.
+    public func survivingStacks(_ side: Int) -> [Hero.Stack] {
+        units.filter { $0.side == side && !$0.stats.isHero && $0.alive && !$0.summoned }.map { Hero.Stack(creature: $0.keyword, count: $0.stats.count, adventureEffects: $0.adventureEffects) }
+    }
     public var current: Unit? { order.first.flatMap { id in units.first { $0.id == id } } }
     public func unit(_ id: Int) -> Unit { units.first { $0.id == id }! }
 
@@ -314,6 +328,7 @@ public final class Battle {
                         if field.fits(x, y, size: f.size), !overlaps(x, y, f.size, except: -1) {
                             let u = Unit(id: id, side: side, stats: f.stats, keyword: f.keyword, actor: f.actor, size: f.size, move: f.move, shots: f.shots, x: x, y: y)
                             u.caster = f.caster ?? (f.stats.isHero ? nil : Caster(creature: f.keyword, spellPoints: f.stats.spellPoints, spellPower: f.stats.spellPower))
+                            u.adventureEffects = f.adventureEffects
                             units.append(u)
                             bySlot[slot] = units.count - 1
                             placed = true
@@ -341,6 +356,18 @@ public final class Battle {
         // a hero's "cast once in combat" items (0x3a; e.g. the Cloak of Darkness + Ring of Light
         // set's Guardian Angel, the Angelfeather Cloak's Heavenly Shield) take hold as it is placed
         for u in units where u.stats.isHero { for s in u.stats.castAtStart { apply(s.spell, to: u, power: s.power) } }
+        // the army members' adventure spells (0x5eb792): each combat spell takes hold with the power
+        // the member itself would cast it with (vt+0x5c: 0x63dd90 creature, 0x72db90 hero), and goes
+        // from the member, but Guardian Angel (0x5eb835)
+        for u in units {
+            let book = u.caster
+            if book == nil { var c = Caster(level: 0, skills: [:], spells: [], spellPoints: 0); c.creature = !u.stats.isHero; u.caster = c }   // a stack without spells casts as a creature, at level 0
+            for e in u.adventureEffects.sorted() where e < RuleTables.spells.count && RuleTables.spells[e].has("Cmb") {
+                apply(e, to: u, power: power(e, by: u, creatures: tables))
+                if e != 53 { u.adventureEffects.remove(e) }
+            }
+            u.caster = book
+        }
         for side in 0..<2 { initialHealth[side] = units.filter { $0.side == side }.reduce(0) { $0 + $1.stats.totalHealth } }
         startRound()
     }
@@ -867,6 +894,7 @@ public final class Battle {
             if !partner.alive { deferred.append(.die(unit: partner.id)); remove(79, from: t) }
         }
         if killed > 0, t.stats.under(53), let lives = t.powers[53], lives > 0 {
+            t.adventureEffects.remove(53)   // it has saved the stack: the member's Immortality is spent (0x5f51b7)
             let n = min(killed, lives, deadCount(t))
             if n > 0 {
                 let rose = !t.alive

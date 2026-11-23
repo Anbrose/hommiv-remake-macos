@@ -273,7 +273,7 @@ extension GameState {
             let t = tables
             let defenders = towns[i].garrison.compactMap { s in t?.creature(s.creature).map { Combatant(creature: $0, count: s.count) } }
             let r = QuickCombat.fight(attackers: combatants(of: h), defenders: defenders, seed: day * 31 + i)
-            h.army = r.attackers.filter { $0.alive && !$0.isHero }.map { s in Hero.Stack(creature: t?.creatures.first { $0.name == s.name }?.keyword ?? s.name, count: s.count) }
+            h.army = quickSurvivors(of: h, r.attackers)
             towns[i].garrison = r.defenders.filter { $0.alive }.map { s in Hero.Stack(creature: t?.creatures.first { $0.name == s.name }?.keyword ?? s.name, count: s.count) }
             let human = heroes.contains { $0 === h }   // Auto Play: one of the human's armies
             if r.attackerWon {

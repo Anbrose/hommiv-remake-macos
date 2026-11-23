@@ -69,7 +69,14 @@ public struct SaveGame: Codable {
         public var slots: [SlotState?]
     }
 
-    public struct Stack: Codable { public var creature: String; public var count: Int }
+    public struct Stack: Codable {
+        public var creature: String; public var count: Int
+        /// The stack's adventure spells (Hero.Stack.adventureEffects; absent in older saves and when none).
+        public var adventureEffects: [Int]? = nil
+        public init(creature: String, count: Int, adventureEffects: [Int]? = nil) { self.creature = creature; self.count = count; self.adventureEffects = adventureEffects }
+        public init(_ s: Hero.Stack) { self.init(creature: s.creature, count: s.count, adventureEffects: s.adventureEffects.isEmpty ? nil : s.adventureEffects.sorted()) }
+        public var stack: Hero.Stack { Hero.Stack(creature: creature, count: count, adventureEffects: Set(adventureEffects ?? [])) }
+    }
     public struct Cell: Codable { public var x: Int, y: Int }
     public struct HeroState: Codable {
         public var actor, name, keyword, alignment: String
@@ -93,6 +100,8 @@ public struct SaveGame: Codable {
         public var universitySlots: [String: [Int]]?
         public var armyLuck: [String: Int]?, armyMorale: [String: Int]?, templeAlignment: String?
         public var spells: [Int]?
+        /// The hero's own adventure spells (Hero.adventureEffects).
+        public var adventureEffects: [Int]? = nil
         public var owner: Int?
         public var boat: String?
         // (added with army splitting: an army without a hero, the army list's order)
@@ -155,7 +164,7 @@ extension GameState {
         let heroStates: [SaveGame.HeroState] = heroes.map { SaveGame.state(of: $0) }
         var townStates: [SaveGame.TownState] = []
         for t in towns {
-            let g: [SaveGame.Stack] = t.garrison.map { SaveGame.Stack(creature: $0.creature, count: $0.count) }
+            let g: [SaveGame.Stack] = t.garrison.map { SaveGame.Stack($0) }
             townStates.append(SaveGame.TownState(x: t.x, y: t.y, name: t.name, owned: t.owned, owner: t.owner, buildings: Array(t.buildings).sorted(),
                                                  available: t.available, builtToday: t.builtToday, guildSpells: t.guildSpells, garrison: g,
                                                  garrisonHeroes: t.garrisonHeroes.map { SaveGame.state(of: $0) }, growthRemainder: t.growthRemainder,
@@ -197,7 +206,7 @@ extension GameState {
         s.caravans = caravans.map { c in
             SaveGame.CaravanState(id: c.id, owner: c.owner, town: .init(x: towns[c.destination].x, y: towns[c.destination].y), origin: c.origin,
                                   arrivalDay: c.arrivalDay, slots: c.slots.map { sl in
-                                      sl.map { SaveGame.SlotState(stack: $0.stack.map { .init(creature: $0.creature, count: $0.count) }, hero: $0.hero.map { SaveGame.state(of: $0) }) } })
+                                      sl.map { SaveGame.SlotState(stack: $0.stack.map { SaveGame.Stack($0) }, hero: $0.hero.map { SaveGame.state(of: $0) }) } })
         }
         s.nextCaravanId = nextCaravanId
         s.cheated = cheated ? true : nil
@@ -233,7 +242,7 @@ extension GameState {
             towns[i].name = t.name; towns[i].owned = t.owned; towns[i].owner = t.owner
             towns[i].buildings = Set(t.buildings); towns[i].available = t.available; towns[i].builtToday = t.builtToday
             if let gs = t.guildSpells { towns[i].guildSpells = gs }
-            if let g = t.garrison { towns[i].garrison = g.map { Hero.Stack(creature: $0.creature, count: $0.count) } }
+            if let g = t.garrison { towns[i].garrison = g.map { $0.stack } }
             towns[i].garrisonHeroes = (t.garrisonHeroes ?? []).map { SaveGame.hero(from: $0, tables: tables) }
             towns[i].growthRemainder = t.growthRemainder ?? [:]
             towns[i].prisoners = (t.prisoners ?? []).map { SaveGame.hero(from: $0, tables: tables) }
@@ -305,7 +314,7 @@ extension GameState {
             guard let t = towns.firstIndex(where: { $0.x == c.town.x && $0.y == c.town.y }) else { return nil }
             let slots: [ArmySlot?] = c.slots.map { sl in
                 if let h = sl?.hero { return .hero(SaveGame.hero(from: h, tables: tables)) }
-                if let st = sl?.stack { return .stack(Hero.Stack(creature: st.creature, count: st.count)) }
+                if let st = sl?.stack { return .stack(st.stack) }
                 return nil
             }
             return Caravan(id: c.id, owner: c.owner, destination: t, origin: c.origin, arrivalDay: c.arrivalDay, slots: slots)
@@ -321,7 +330,7 @@ extension GameState {
 extension SaveGame {
     static func state(of h: Hero) -> HeroState {
         var st = HeroState(actor: h.actor, name: h.name, keyword: h.keyword, alignment: h.alignment,
-                           army: h.army.map { .init(creature: $0.creature, count: $0.count) }, skills: h.skills,
+                           army: h.army.map { SaveGame.Stack($0) }, skills: h.skills,
                            experience: h.experience, home: .init(x: h.home.x, y: h.home.y), x: h.x, y: h.y, facing: h.facing,
                            movement: h.movement, maxMovement: h.maxMovement,
                            plan: (h.path.isEmpty ? h.plan : h.path).map { .init(x: $0.x, y: $0.y) },
@@ -337,6 +346,7 @@ extension SaveGame {
         st.visitedObjects = Array(h.visitedObjects).sorted(); st.eluded = h.eluded.isEmpty ? nil : h.eluded.sorted(); st.fountainEffects = Array(h.fountainEffects).sorted(); st.timedEffects = h.timedEffects; st.universitySlots = h.universitySlots.isEmpty ? nil : h.universitySlots
         st.armyLuck = h.armyLuck; st.armyMorale = h.armyMorale; st.templeAlignment = h.templeAlignment
         st.spells = Array(h.spells).sorted()
+        st.adventureEffects = h.adventureEffects.isEmpty ? nil : h.adventureEffects.sorted()
         if !h.heroless, h.actor.hasPrefix("hero.") { st.male = h.isMale }
         return st
     }
@@ -346,7 +356,7 @@ extension SaveGame {
         let h = Hero(actor: st.actor, x: st.x, y: st.y, movement: st.maxMovement)
         h.name = st.name; h.keyword = st.keyword; h.alignment = st.alignment
         if st.male == nil, !(st.heroless ?? false), let r = h.record(in: tables) { h.setSex(male: r.sex == "male") }
-        h.army = st.army.map { Hero.Stack(creature: $0.creature, count: $0.count) }
+        h.army = st.army.map { $0.stack }
         h.skills = st.skills; h.experience = st.experience; h.home = (st.home.x, st.home.y)
         h.level = st.level ?? Hero.level(for: st.experience)
         h.heroClass = st.heroClass ?? -1; h.lastCombatOffer = st.lastCombatOffer ?? 0
@@ -364,6 +374,7 @@ extension SaveGame {
         h.visitedObjects = Set(st.visitedObjects ?? []); h.eluded = Set(st.eluded ?? []); h.fountainEffects = Set(st.fountainEffects ?? []); h.timedEffects = st.timedEffects ?? [:]; h.universitySlots = st.universitySlots ?? [:]
         h.armyLuck = st.armyLuck ?? [:]; h.armyMorale = st.armyMorale ?? [:]; h.templeAlignment = st.templeAlignment
         h.spells = Set(st.spells ?? [])
+        h.adventureEffects = Set(st.adventureEffects ?? [])
         h.facing = st.facing; h.movement = st.movement; h.maxMovement = st.maxMovement
         h.plan = st.plan.map { ($0.x, $0.y) }
         if let t = st.target, let n = st.targetName { h.target = (t.x, t.y, n) }

@@ -9,17 +9,62 @@ extension GameState {
             sp < RuleTables.spells.count && RuleTables.spells[sp].has("Adv") && (h.canLearn(sp) || items.free.contains(sp)) && h.spellCost(sp) <= spellPoints(h)
         }.sorted()
     }
-    public func castAdventureSpell(_ spell: Int, by h: Hero) {
+    public func castAdventureSpell(_ spell: Int, by h: Hero, target: ArmyMember? = nil) {
         guard adventureSpells(h).contains(spell) else { return }
         let cost = h.spellCost(spell)
         h.spellPoints = spellPoints(h) - cost
-        if !applyAdventureSpell(spell, by: h) { h.spellPoints = spellPoints(h) + cost }   // nothing happened: nothing spent
+        if !applyAdventureSpell(spell, by: h, target: target) { h.spellPoints = spellPoints(h) + cost }   // nothing happened: nothing spent
     }
-    /// The spell's effect on the map. False when it could not take effect (no ship to summon).
+
+    /// One of an army's members: a hero (index in Hero.members) or a creature stack (index in Hero.army).
+    public enum ArmyMember: Equatable { case hero(Int), stack(Int) }
+    /// The effect an army-member spell leaves (0x865580): Immortality's is Guardian Angel.
+    public static func adventureEffect(_ spell: Int) -> Int { spell == 116 ? 53 : spell }
+    /// The spells heroes4.exe's 0x507e00 casts on one member of the army; the effect is kept on the
+    /// member (bitset +0x84) and takes hold in its next battle (0x5eb792).
+    /// [The remake keeps its army-wide Luck / Morale / Health / Speed / Strength (70, 103, 57, 146, 153).]
+    public static let memberSpells: Set<Int> = [49, 116]
+    /// Who an army-member spell can land on (0x507e00): each hero and stack of the army not
+    /// already under its effect.
+    public func adventureSpellTargets(_ spell: Int, of h: Hero) -> [ArmyMember] {
+        let e = GameState.adventureEffect(spell)
+        let heroes = h.members.indices.filter { !h.members[$0].adventureEffects.contains(e) }.map { ArmyMember.hero($0) }
+        let stacks = h.army.indices.filter { h.army[$0].count > 0 && !h.army[$0].adventureEffects.contains(e) }.map { ArmyMember.stack($0) }
+        return heroes + stacks
+    }
+    /// The member's name for a target pick: the hero's, or "<count> <creatures>".
+    public func memberName(_ m: ArmyMember, of h: Hero) -> String {
+        switch m {
+        case .hero(let k): return k < h.members.count ? h.members[k].name : ""
+        case .stack(let k):
+            guard k < h.army.count else { return "" }
+            let st = h.army[k], c = tables?.creature(st.creature)
+            return "\(st.count) \((st.count == 1 ? c?.name : c?.plural) ?? st.creature)"
+        }
+    }
+    /// The spell's effect on the map. False when it could not take effect (no ship to summon, no
+    /// member left for the spell, no pick made among several, or not done here): nothing is spent.
     @discardableResult
-    func applyAdventureSpell(_ spell: Int, by h: Hero) -> Bool {
+    func applyAdventureSpell(_ spell: Int, by h: Hero, target: ArmyMember? = nil) -> Bool {
         let s = RuleTables.spells[spell]
-        sounds.append("spell.\(s.keyword)")
+        if GameState.memberSpells.contains(spell) {
+            let cands = adventureSpellTargets(spell, of: h)
+            // none: no_spell_targets.misc, the spell keeps (0x507ee8)
+            guard !cands.isEmpty else {
+                scripts.messages.append(text("no_spell_targets.misc", "There is no one in the army %spell_name can affect.").replacingOccurrences(of: "%spell_name", with: s.name))
+                return false
+            }
+            // one is taken as it is; among several the player picks (t_dialog_adv_spell_target 0x676fb0)
+            guard let t = cands.count == 1 ? cands[0] : target.flatMap({ cands.contains($0) ? $0 : nil }) else { return false }
+            let e = GameState.adventureEffect(spell)
+            switch t {
+            case .hero(let k): h.members[k].adventureEffects.insert(e)
+            case .stack(let k): h.army[k].adventureEffects.insert(e)
+            }
+            sounds.append("spell.\(s.keyword)")
+            floaters.append((s.name, h.x, h.y))
+            return true
+        }
         switch spell {
         case 181:   // Town Gate: to the nearest own town
             if let t = retreatTown(for: h), let p = scenes[towns[t].z].placed.first(where: { $0.category == "castle" && $0.cellX == towns[t].x && $0.cellY == towns[t].y }) {
@@ -39,8 +84,12 @@ extension GameState {
         case 153: h.fountainEffects.insert("strength")
         case 146: h.fountainEffects.insert("speed")
         default:
+            // the exe's other spells do nothing and keep (0x50912c); the healing spells (8, 30, 56,
+            // 88, 131, 139: 0x506560 / 0x507440) and Mire (101: 0x508300) are not done here yet
             log.append("\(s.name) has no effect here yet")
+            return false
         }
+        sounds.append("spell.\(s.keyword)")
         floaters.append((s.name, h.x, h.y))
         return true
     }
@@ -117,10 +166,10 @@ extension GameState {
     /// Drink a potion from the backpack on the map: its spell on the hero, free; the potion is gone
     /// (kept when the spell could not take effect). The hero does not learn the spell.
     @discardableResult
-    public func drink(_ h: Hero, backpackIndex k: Int) -> Bool {
+    public func drink(_ h: Hero, backpackIndex k: Int, target: ArmyMember? = nil) -> Bool {
         guard h.backpack.indices.contains(k), let sp = potionSpell(h.backpack[k]), RuleTables.spells[sp].has("Adv") else { return false }
         let name = artifactName(h.backpack[k])
-        guard applyAdventureSpell(sp, by: h) else { return false }
+        guard applyAdventureSpell(sp, by: h, target: target) else { return false }
         h.backpack.remove(at: k)
         log.append("\(h.name) drinks \(name)")
         return true

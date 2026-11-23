@@ -353,14 +353,14 @@ final class CombatScreen {
             let model = hh.combatModels(shooter: st.shooter, tables: t).first { actor($0) != nil } ?? fallback
             let book = Caster(hero: hh, spellPoints: g.spellPoints(hh))
             let itemMove = hh.artifactEffects.filter { $0.type == 0x05 && ($0.target == 0 || $0.target == 5) }.reduce(0) { $0 + $1.amount } / 300
-            out.append(Battle.Fighter(stats: st, keyword: hh.keyword, actor: actor(model) != nil ? model : fallback, size: actor(model)?.size ?? actor(fallback)?.size ?? 4, move: max(1, 24 + itemMove), shots: st.shots, slot: k, caster: book))
+            out.append(Battle.Fighter(stats: st, keyword: hh.keyword, actor: actor(model) != nil ? model : fallback, size: actor(model)?.size ?? actor(fallback)?.size ?? 4, move: max(1, 24 + itemMove), shots: st.shots, slot: k, caster: book, adventureEffects: hh.adventureEffects))
         }
         for (k, s) in h.army.enumerated() {
             guard let cd = t.creature(s.creature) else { continue }
             var st = Combatant(creature: cd, count: s.count)
             st.morale = Battle.armyMorale(own: cd.alignment, army: army) + g.objectMorale(h, alignment: cd.alignment, undeadOrMechanical: st.has("undead") || st.has("mechanical"))
             bonus.apply(&st)
-            out.append(Battle.Fighter(stats: st, keyword: cd.keyword, actor: actorName(cd), size: actor(actorName(cd))?.size ?? 4, move: cd.move + bonus.moveThirds, shots: cd.shots, slot: k + heroes.count))
+            out.append(Battle.Fighter(stats: st, keyword: cd.keyword, actor: actorName(cd), size: actor(actorName(cd))?.size ?? 4, move: cd.move + bonus.moveThirds, shots: cd.shots, slot: k + heroes.count, adventureEffects: s.adventureEffects))
         }
         return out
     }

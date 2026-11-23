@@ -245,7 +245,10 @@ public final class Hero {
     /// The army travelling with the hero (the hero is a stack of his own, drawn first).
     public struct Stack {
         public var creature: String; public var count: Int
-        public init(creature: String, count: Int) { self.creature = creature; self.count = count }
+        /// The adventure spells on the stack (heroes4.exe's army-member bitset +0x84, 0x652ee0 /
+        /// 0x652f20): Guardian Angel from Immortality stays until it saves the stack in a battle.
+        public var adventureEffects: Set<Int> = []
+        public init(creature: String, count: Int, adventureEffects: Set<Int> = []) { self.creature = creature; self.count = count; self.adventureEffects = adventureEffects }
     }
     public var army: [Stack] = []
     public static let armySlots = 7   // the hero plus six stacks
@@ -303,6 +306,8 @@ public final class Hero {
     public var eludedGains: [(hero: Hero, amount: Int)] = []
     /// What the hero took at a university, by "z|x|y|slot": [skill, level] (hero+0x7c4, 0x840770).
     public var universitySlots: [String: [Int]] = [:]
+    /// The adventure spells on the hero himself (the army-member bitset +0x84, as on a stack).
+    public var adventureEffects: Set<Int> = []
     /// Until the next battle: fountain effects on the hero ("strength", "speed", "vigor").
     public var fountainEffects: Set<String> = []
     /// Until the next battle, for the army: luck and morale by object type, and a temple's alignment.
@@ -1030,6 +1035,16 @@ public final class GameState {
         for s in hero.army { if let c = tables?.creature(s.creature) { out.append(Combatant(creature: c, count: s.count)) } }
         return out
     }
+    /// The army after a quick battle of `fought` (combatants(of: hero), in its order): the living
+    /// stacks, each with its member's adventure spells as a battle leaves them -- the combat ones
+    /// went as it started (0x5eb835), Guardian Angel stays (the quick rules play no spells). The
+    /// heroes' own are left so too.
+    func quickSurvivors(of hero: Hero, _ fought: [Combatant]) -> [Hero.Stack] {
+        func kept(_ e: Set<Int>) -> Set<Int> { e.filter { $0 == 53 || $0 >= RuleTables.spells.count || !RuleTables.spells[$0].has("Cmb") } }
+        for hh in hero.members { hh.adventureEffects = kept(hh.adventureEffects) }
+        let stacks = hero.army.filter { tables?.creature($0.creature) != nil }
+        return zip(fought.dropFirst(hero.members.count), stacks).filter { $0.0.alive }.map { c, s in Hero.Stack(creature: s.creature, count: c.count, adventureEffects: kept(s.adventureEffects)) }
+    }
 
     /// A battle waiting for the combat screen: the hero, the monster and its map object.
     public var pendingBattle: (hero: Hero, monster: Int, placed: MapScene.Placed)?
@@ -1060,7 +1075,7 @@ public final class GameState {
         let result = QuickCombat.fight(attackers: combatants(of: hero), defenders: [Combatant(creature: c, count: monsters[i].count)],
                                        seed: day * 131 + hero.x * 17 + hero.y)
         if ProcessInfo.processInfo.environment["H4DEBUG"] != nil { for l in result.log.prefix(12) { print("  " + l) } }
-        let survivors = result.attackers.filter { $0.alive && !$0.isHero }.map { s in Hero.Stack(creature: t.creatures.first { $0.name == s.name }?.keyword ?? s.name, count: s.count) }
+        let survivors = quickSurvivors(of: hero, result.attackers)
         finishBattle(hero: hero, monsterAt: i, p, won: result.attackerWon, army: survivors, monstersLeft: result.defenders.first?.count ?? 0, experience: result.experience, rounds: result.rounds)
     }
 

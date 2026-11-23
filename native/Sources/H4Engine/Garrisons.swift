@@ -107,7 +107,7 @@ extension GameState {
         let defenders = zip(st.troopCreatures, st.troopCounts).filter { $0.1 > 0 }.compactMap { c, n in t?.creature(c).map { Combatant(creature: $0, count: n) } }
         let r = QuickCombat.fight(attackers: combatants(of: h), defenders: defenders, seed: day * 31 + key.split(separator: "|").compactMap { Int($0) }.reduce(0, +))
         func keyword(_ name: String) -> String { t?.creatures.first { $0.name == name }?.keyword ?? name }
-        h.army = r.attackers.filter { $0.alive && !$0.isHero }.map { Hero.Stack(creature: keyword($0.name), count: $0.count) }
+        h.army = quickSurvivors(of: h, r.attackers)
         if r.attackerWon { takeGarrison(key, by: h.owner); return }
         var held = st
         let left = Dictionary(r.defenders.filter { $0.alive }.map { (keyword($0.name), $0.count) }, uniquingKeysWith: +)

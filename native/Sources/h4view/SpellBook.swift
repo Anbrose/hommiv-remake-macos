@@ -347,10 +347,22 @@ extension Renderer {
     }
     /// Adventure-map casting (heroes' map spells).
     /// A spell the hero cannot cast otherwise comes from a backpack potion: it is drunk.
+    /// A spell on one member of the army (Immortality) with several to choose from asks which.
+    /// [heroes4.exe asks with t_dialog_adv_spell_target (0x676fb0); a plain menu of the members here.]
     func castAdventure(_ spell: Int, from sb: SpellBookState? = nil) {
         guard let g = game, let h = sb?.caster ?? g.heroes.first else { return }
-        if sb?.costs[spell] == 0, let k = g.backpackPotions(h)[spell]?.first { g.drink(h, backpackIndex: k) }
-        else { g.castAdventureSpell(spell, by: h) }
-        if armySession != nil { armyBookCast(spell) }
+        let potion = sb?.costs[spell] == 0 ? g.backpackPotions(h)[spell]?.first : nil
+        let cast: (GameState.ArmyMember?) -> Void = { [weak self] target in
+            if let k = potion { g.drink(h, backpackIndex: k, target: target) } else { g.castAdventureSpell(spell, by: h, target: target) }
+            if armySession != nil { self?.armyBookCast(spell) }
+        }
+        if GameState.memberSpells.contains(spell) {
+            let cands = g.adventureSpellTargets(spell, of: h)
+            if cands.count > 1 {
+                menu = PopupMenu(items: cands.map { m in (title: g.memberName(m, of: h), action: { cast(m) }) }, x: AdventureUI.width / 2 + 100, y: 200)
+                return
+            }
+        }
+        cast(nil)
     }
 }

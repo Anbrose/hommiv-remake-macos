@@ -614,13 +614,23 @@ public final class GameState {
         return pick
     }
 
+    /// The escort picker (heroes4.exe 0x7f32b0, re/monster_escort_spec.md): one draw (0x7f3380)
+    /// among the leader's alignment, the leader's level and the one below, costing at most
+    /// min(E, left) -- the leader itself included, others costing exactly that cap left out --
+    /// buying left / cost of it. Drawing the leader merges into its own stack (0x6410d0), so the
+    /// result is either extra leaders or one escort stack; never a second alignment or a third stack.
+    func escort(for c: CreatureDef, water: Bool, left: Int, rng: inout GameRandom) -> (merged: Int, stack: (creature: String, count: Int)?) {
+        let e = max(1, c.experience)
+        guard left > 0, let p = pickCreature(alignment: c.alignment, water: water, cap: min(e, left), exclude: c.keyword,
+                                            levels: (c.level - 1)...c.level, rng: &rng), p.experience > 0, left / p.experience > 0 else { return (0, nil) }
+        if p.keyword.lowercased() == c.keyword.lowercased() { return (left / p.experience, nil) }
+        return (0, (p.keyword, left / p.experience))
+    }
+
     /// A wandering monster's army (heroes4.exe 0x7f3910): a value between 0.8 and 1.2 times the
     /// level's budget (or the editor's range in peasants), times the difficulty factor; about two
     /// thirds of it buys the creature ((2V + 3E - 1) / 3E, E its experience; sea monsters and
-    /// mermaids spend it all). What is left goes to 0x7f32b0: the picker draws among the same
-    /// alignment's creatures a level down to the same level costing at most min(E, left) --
-    /// the creature itself included -- and buys left / cost of it; drawing the creature itself
-    /// only adds to its own stack, so not every stack has an escort.
+    /// mermaids spend it all). What is left goes to the escort picker (`escort`, 0x7f32b0).
     public func monsterArmy(_ c: CreatureDef, level: Int, range: (min: Int, max: Int)?, water: Bool = false, rng: inout GameRandom) -> (count: Int, escort: (creature: String, count: Int)?) {
         guard let t = tables else { return (1, nil) }
         let lo: Int, hi: Int
@@ -634,13 +644,10 @@ public final class GameState {
         let value = Int(Double(raw) * GameState.difficultyFactor[min(4, max(0, difficulty))])   // game +0x64c (0x7f39d2)
         let e = max(1, c.experience)
         let sea = c.keyword.lowercased() == "sea monster" || c.keyword.lowercased() == "mermaid"
-        var count = max(1, sea ? value / e : (2 * value + 3 * e - 1) / (3 * e))
-        let left = value - count * e
-        guard left > 0, !sea else { return (count, nil) }
-        guard let p = pickCreature(alignment: c.alignment, water: water, cap: min(e, left), exclude: c.keyword,
-                                   levels: (c.level - 1)...c.level, rng: &rng), p.experience > 0, left / p.experience > 0 else { return (count, nil) }
-        if p.keyword.lowercased() == c.keyword.lowercased() { count += left / p.experience; return (count, nil) }   // merged into its own stack
-        return (count, (p.keyword, left / p.experience))
+        let count = max(1, sea ? value / e : (2 * value + 3 * e - 1) / (3 * e))
+        guard !sea else { return (count, nil) }   // 0x7f3bc2: no escort for ids 0x34 / 0x26
+        let x = escort(for: c, water: water, left: value - count * e, rng: &rng)
+        return (count + x.merged, x.stack)
     }
     public var towns: [Town] = []
     /// Every player's caravans on their way or camped outside their town (Caravans.swift).

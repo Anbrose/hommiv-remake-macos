@@ -151,13 +151,10 @@ extension GameState {
         var m = Monster(x: r.x, y: r.y, name: p.name, creature: c.keyword, count: count)
         m.z = r.z
         m.origin = MonthOrigin(alignment: GameState.alignmentId(c), value: r.value, field8: r.field8, bonus: r.bonus, field14: r.field14, flag11: r.flag11)
-        if left > 0 {   // the escort picker 0x7f32b0, as for a random monster
+        if left > 0 {   // the escort picker 0x7f32b0 (0x80336c), as for a random monster
             var rng = GameRandom(seed: 0); rng.state = random.state
-            if let q = pickCreature(alignment: c.alignment, water: water, cap: min(e, left), exclude: c.keyword,
-                                    levels: (c.level - 1)...c.level, rng: &rng), q.experience > 0, left / q.experience > 0 {
-                if q.keyword.lowercased() == c.keyword.lowercased() { m.count += left / q.experience }
-                else { m.extra = [(q.keyword, left / q.experience)] }
-            }
+            let x = escort(for: c, water: water, left: left, rng: &rng)
+            m.count += x.merged; m.extra = x.stack.map { [$0] } ?? []
             random.state = rng.state
         }
         monsters.append(m)

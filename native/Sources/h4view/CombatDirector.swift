@@ -145,7 +145,8 @@ extension CombatScreen {
             placeObstacle(spell, cells: cells, at: now)
         case .wait(let id):
             postAction(id, "combat_action.wait", "Wait", now: now)
-        case .finished(let won):
+        case .finished(let attackerWon):
+            let won = attackerWon == (b.localSide == 0)   // the local player's (0x6ac14a)
             result = (won, b.round)
             sound?.playMusic(won ? "combat.win" : "combat.lose", loop: false)
             after(now.addingTimeInterval(0.6)) { [weak self] _ in self?.showResults = true }

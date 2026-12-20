@@ -289,11 +289,11 @@ extension GameState {
         aiComputeWeights(c)
         aiComputeBudget(c, withIncome: false)
         aiTownPlans(c)
-        for h in heroes where pendingHeroBattle == nil { aiMove(h) }
+        for h in heroes where !heroBattleWaiting { aiMove(h) }
         aiComputeBudget(c, withIncome: true)
         aiBuild(c)
         quickCombatOnly = savedQuick
-        if pendingHeroBattle == nil { endTurn() }
+        if !heroBattleWaiting { endTurn() }
         if autoPlay { autoPlayPending = true }
     }
 

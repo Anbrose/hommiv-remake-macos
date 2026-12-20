@@ -402,7 +402,7 @@ extension Renderer {
         return Quad(texture: t, x: 0, y: 0, w: w, h: h)
     }
     /// The enemy unit under a canvas point: its footprint, or its picture's upper body.
-    func enemyUnder(_ b: Battle, x: Float, y: Float) -> Battle.Unit? { unitUnder(b, x: x, y: y, side: 1) }
+    func enemyUnder(_ b: Battle, x: Float, y: Float) -> Battle.Unit? { unitUnder(b, x: x, y: y, side: 1 - b.localSide) }
     func unitUnder(_ b: Battle, x: Float, y: Float, side: Int? = nil) -> Battle.Unit? {
         let (wx, wy) = Battlefield.world(x / CombatScreen.sceneScale, y / CombatScreen.sceneScale)
         return b.units.first { u in
@@ -423,7 +423,7 @@ extension Renderer {
     /// The status line over an enemy: "Attack <creature> for N - M damage" (the game's
     /// attack.combat and text_damage_range texts), the range from the damage rules.
     func combatStatusText(x: Float, y: Float) -> String? {
-        guard let cs = combat, let b = cs.battle, !cs.busy, cs.result == nil, let cur = b.current, b.commander(of: cur) == 0, x < 885, let t = game?.tables else { return nil }
+        guard let cs = combat, let b = cs.battle, !cs.busy, cs.result == nil, let cur = b.current, b.commander(of: cur) == b.localSide, x < 885, let t = game?.tables else { return nil }
         func range(_ lo: Int, _ hi: Int) -> String {
             lo == hi ? (t.strings["text_damage_range_1"] ?? "%damage damage").replacingOccurrences(of: "%damage", with: "\(lo)")
                      : (t.strings["text_damage_range_2"] ?? "%damage_low - %damage_high damage").replacingOccurrences(of: "%damage_low", with: "\(lo)").replacingOccurrences(of: "%damage_high", with: "\(hi)")
@@ -454,7 +454,7 @@ extension Renderer {
     /// Which combat cursor fits the cell under the pointer.
     func combatCursor(x: Float, y: Float) -> String {
         combatTarget = nil; combatArea = nil
-        guard let cs = combat, let b = cs.battle, cs.info == nil, prompt == nil, spellBook == nil, !cs.busy, cs.result == nil, !cs.autoCombat, let cur = b.current, b.commander(of: cur) == 0, x < 885 else { return "combat.normal" }
+        guard let cs = combat, let b = cs.battle, cs.info == nil, prompt == nil, spellBook == nil, !cs.busy, cs.result == nil, !cs.autoCombat, let cur = b.current, b.commander(of: cur) == b.localSide, x < 885 else { return "combat.normal" }
         if let spell = casting {
             // an area spell aims at any cell: every stack in its radius is marked (0x717b40)
             if Battle.areaRadius(spell) != nil {

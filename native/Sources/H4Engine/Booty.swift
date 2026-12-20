@@ -14,6 +14,9 @@ public final class Booty {
     public internal(set) var artifacts: [Int]
     /// The post-battle step that waits for the dialog (a hero battle's 0x4d7800, a stack's).
     let heroBattle: Bool
+    /// The town whose gathered garrison won them (TownBattles.swift): it goes back to the town
+    /// once they are handed out.
+    var garrisonOf: Int? = nil
     init(army: Hero, artifacts: [Int], heroBattle: Bool) { self.army = army; self.artifacts = artifacts; self.heroBattle = heroBattle }
 }
 
@@ -63,6 +66,7 @@ extension GameState {
         guard let b = booty else { return }
         booty = nil
         giveLoot(b.artifacts, to: b.army)
+        if b.garrisonOf != nil { scatterGarrison() }
         if b.heroBattle { afterHeroBattle() } else { afterStackBattle() }
     }
 }

@@ -26,8 +26,14 @@ final class CombatScreen {
     var hero: Hero?
     /// The enemy hero army being fought (nil: a wandering stack or a bank's guards).
     var enemy: Hero?
-    /// The town being besieged.
+    /// The town being besieged (by the player).
     var siegeTown: Int?
+    /// The player's town defended against a computer army (the local side is then 1).
+    var defendedTown: Int?
+    /// The besieged town's garrison gathered into an army (the defenders, side 1, of the player's siege).
+    var garrison: Hero?
+    /// Each side's owner (player colour), nil for the neutrals.
+    var sideOwners: [Int?] = [0, nil]
     var monsterIndex = 0
     var placed: MapScene.Placed?
 
@@ -107,10 +113,11 @@ final class CombatScreen {
     var floaterLife: Double { 300.0 / Double(max(1, animationSpeed)) }
     /// The player colour index of each side's owner (0 red ... 5 teal, 6 gray for neutral).
     func sideColour(_ side: Int) -> Int {
-        if side == 0 { return hero.map { max(0, min(5, $0.owner)) } ?? 0 }
-        if let e = enemy { return max(0, min(5, e.owner)) }
-        return 6
+        guard sideOwners.indices.contains(side), let o = sideOwners[side], o >= 0 else { return 6 }
+        return min(5, o)
     }
+    /// The side the player commands (Battle.localSide).
+    var localSide: Int { battle?.localSide ?? 0 }
     /// Floating text colours by player colour (table 0xaa6d44).
     static let messageColours: [(UInt8, UInt8, UInt8)] = [(255, 0, 0), (32, 62, 255), (100, 255, 48), (255, 160, 33), (255, 39, 255), (3, 217, 255), (217, 217, 217)]
     static let labelColourNames = ["red", "blue", "green", "orange", "purple", "teal", "gray"]
@@ -174,7 +181,7 @@ final class CombatScreen {
     /// no auto combat. Only then is the movement shadow of the current stack shown.
     var awaitingOrders: Bool {
         guard let b = battle, b.finished == nil, result == nil, !busy, !autoCombat, let u = b.current else { return false }
-        return b.commander(of: u) == 0
+        return b.commander(of: u) == b.localSide
     }
     /// The stack a right press put the movement shadow on (0x56c9d0), while its creature window is
     /// open and for 3 s after it closed (timer +0x418, 3000 ms, 0x56cbb0); `current` is the stack
@@ -320,8 +327,8 @@ final class CombatScreen {
     /// The hero a hero stack stands for (its army's heroes are matched by keyword).
     func heroFor(_ u: Battle.Unit) -> Hero? {
         guard u.stats.isHero else { return nil }
-        let pool = u.side == 0 ? (hero.map { $0.members } ?? []) : (enemy.map { $0.members } ?? [])
-        return pool.first { $0.keyword == u.keyword } ?? (u.side == 0 ? hero : enemy)
+        let army = u.side == localSide ? hero : (enemy ?? garrison)
+        return army?.members.first { $0.keyword == u.keyword } ?? army
     }
 
     /// Obstacle kinds from combat_header (loaded once).
@@ -367,7 +374,7 @@ final class CombatScreen {
     /// A battle between the player's army (attacking, bottom left) and an enemy hero's army.
     func start(game g: GameState, hero h: Hero, enemy e: Hero, terrain: UInt8, variant: UInt8 = 0, ships: [String]? = nil) {
         guard let t = g.tables else { return }
-        hero = h; enemy = e; placed = nil; siegeTown = nil
+        hero = h; enemy = e; placed = nil; siegeTown = nil; defendedTown = nil; garrison = nil; sideOwners = [h.owner, e.owner]
         let seed = g.day * 977 + h.x * 31 + h.y
         fieldName = "generated.\(terrain).\(variant).\(seed)"
         field = generatedField(terrain: terrain, variant: variant, seed: seed, tables: t)
@@ -386,11 +393,25 @@ final class CombatScreen {
     }
 
     /// A siege (heroes4.exe 0x560b50 / 0x62d930): the town's walls from castle.<alignment>.<fort|
-    /// citadel|castle>, its garrison deployed in formation 3 (4 with towers), the attacker as in the field.
+    /// citadel|castle>, its garrison -- heroes and creatures, gathered into one army -- deployed in
+    /// formation 3 (4 with towers), the attacker as in the field. The player attacks (side 0).
     func startSiege(game g: GameState, hero h: Hero, town i: Int, terrain: UInt8, variant: UInt8 = 0) {
+        let gl = g.gatherGarrison(i)
+        hero = h; enemy = nil; placed = nil; siegeTown = i; defendedTown = nil; garrison = gl
+        sideOwners = [h.owner, g.townOwner(g.towns[i])]
+        siegeBattle(game: g, attacker: h, garrison: gl, town: i, localSide: 0, terrain: terrain, variant: variant)
+    }
+    /// A computer army besieges one of the player's towns (0x80a786): the same siege, the player
+    /// commanding the garrison inside the walls (side 1), the computer the attacker.
+    func startTownDefence(game g: GameState, _ d: GameState.TownDefence, terrain: UInt8, variant: UInt8 = 0) {
+        hero = d.garrison; enemy = d.attacker; placed = nil; siegeTown = nil; defendedTown = d.town; garrison = nil
+        sideOwners = [d.attacker.owner, g.map.humanColour]
+        siegeBattle(game: g, attacker: d.attacker, garrison: d.garrison, town: d.town, localSide: 1, terrain: terrain, variant: variant)
+    }
+    /// The town's field (its castle level's walls, gate and towers) and the two armies on it.
+    private func siegeBattle(game g: GameState, attacker h: Hero, garrison gl: Hero, town i: Int, localSide: Int, terrain: UInt8, variant: UInt8) {
         guard let t = g.tables else { return }
         let town = g.towns[i]
-        hero = h; enemy = nil; placed = nil; siegeTown = i
         let seed = g.day * 977 + h.x * 31 + h.y
         fieldName = "siege.\(i).\(seed)"
         field = generatedField(terrain: terrain, variant: variant, seed: seed, tables: t)
@@ -406,16 +427,9 @@ final class CombatScreen {
         Combatant.abilityKeywords = t.abilityKeywords
         guard let f = field else { return }
         strings = t.strings
-        let army: [(alignment: String, undead: Bool)] = town.garrison.compactMap { st in t.creature(st.creature).map { ($0.alignment, Combatant(creature: $0, count: 1).has("undead")) } }
-        var defenders: [Battle.Fighter] = []
-        for (k, st) in town.garrison.enumerated() {
-            guard let cd = t.creature(st.creature) else { continue }
-            var c = Combatant(creature: cd, count: st.count)
-            c.morale = Battle.armyMorale(own: cd.alignment, army: army)
-            defenders.append(Battle.Fighter(stats: c, keyword: cd.keyword, actor: actorName(cd), size: actor(actorName(cd))?.size ?? 4, move: cd.move, shots: cd.shots, slot: k))
-        }
         let form: Battle.Formation = level == 3 ? .castle : level > 0 ? .siege : .loose
-        battle = Battle(field: f, attackers: armyFighters(game: g, h, tables: t), defenders: defenders, seed: seed, formations: (.loose, form), tables: t)
+        battle = Battle(field: f, attackers: armyFighters(game: g, h, tables: t), defenders: armyFighters(game: g, gl, tables: t), seed: seed, formations: (.loose, form), tables: t)
+        battle?.localSide = localSide
         attachModels()
         var pieces = (1...6).map { "combat.music.\($0)" }
         let r = seed % 6; pieces = Array(pieces[r...] + pieces[..<r])
@@ -427,7 +441,7 @@ final class CombatScreen {
     /// Set up a battle between a hero's army and a wandering stack.
     func start(game g: GameState, hero h: Hero, monsterAt i: Int, _ p: MapScene.Placed, terrain: UInt8, variant: UInt8 = 0, ships: [String]? = nil) {
         guard let t = g.tables, let c = t.creature(g.monsters[i].creature) else { return }
-        hero = h; monsterIndex = i; placed = p; enemy = nil; siegeTown = nil
+        hero = h; monsterIndex = i; placed = p; enemy = nil; siegeTown = nil; defendedTown = nil; garrison = nil; sideOwners = [h.owner, nil]
         let seed = g.day * 977 + h.x * 31 + h.y
         fieldName = "generated.\(terrain).\(variant).\(seed)"
         field = generatedField(terrain: terrain, variant: variant, seed: seed, tables: t)
@@ -471,7 +485,7 @@ final class CombatScreen {
     /// A test battle (the snapshot hooks): the hero's army against stacks "creature:n,...", on grass.
     func startTest(game g: GameState, hero h: Hero, defenders spec: [(String, Int)], seed: Int = 1) {
         guard let t = g.tables else { return }
-        hero = h; enemy = nil; placed = nil; siegeTown = nil
+        hero = h; enemy = nil; placed = nil; siegeTown = nil; defendedTown = nil; garrison = nil; sideOwners = [h.owner, nil]
         fieldName = "test.\(seed)"
         field = generatedField(terrain: 1, variant: 0, seed: seed, tables: t)
         Combatant.abilityKeywords = t.abilityKeywords
@@ -523,7 +537,7 @@ final class CombatScreen {
     func pump() {
         guard let b = battle else { return }
         take(b.takeEvents())
-        if holds == 0, queue.isEmpty, b.finished == nil, let u = b.current, b.commander(of: u) != 0 || autoCombat { b.autoAct(); take(b.takeEvents()) }
+        if holds == 0, queue.isEmpty, b.finished == nil, let u = b.current, b.commander(of: u) != b.localSide || autoCombat { b.autoAct(); take(b.takeEvents()) }
     }
     /// Forget everything playing (a new battle).
     func resetPlayback() {

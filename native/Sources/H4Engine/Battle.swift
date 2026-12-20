@@ -195,6 +195,14 @@ public final class Battle {
     public internal(set) var events: [Event] = [] { didSet { version &+= 1 } }
     public internal(set) var experience = 0
     public private(set) var finished: Bool? = nil
+    /// The side the local (human) player commands; the computer commands the other one. The
+    /// combat window keeps it (+0x468 / +0x474 per side, 0x5737e0; the results dialog's +0xf8):
+    /// side 0 when the player's army attacks, side 1 when a computer army attacks one of his
+    /// towns (0x80a080 -> 0x80a786: the human defender's battle opens the same combat window).
+    public var localSide = 0
+    /// Did the local player win (0x6ac14a: local side 0 and the defender beaten, or local side 1
+    /// and the attacker beaten)? nil while the battle goes on.
+    public var localWon: Bool? { finished.map { $0 == (localSide == 0) } }
     var rng: GameRandom
 
     /// A side's living stacks as the army keeps them (summoned ones go), with their members'
@@ -1583,13 +1591,14 @@ public final class Battle {
         if canWait(u) { wait() } else { defend() }
     }
 
-    /// The attacker's hero left the field (retreat): the battle is over, lost.
+    /// The local player's army left the field (retreat or surrender, 0x632cf0 / 0x579a30: code 1 / 2
+    /// for side 0, 5 / 6 for side 1): the battle is over, won by the other side.
     public private(set) var retreated = false
     public func retreat() {
         guard finished == nil else { return }
         retreated = true
-        finished = false
-        events.append(.finished(attackerWon: false))
+        finished = localSide == 1
+        events.append(.finished(attackerWon: localSide == 1))
     }
 
     public func autoResolve() {

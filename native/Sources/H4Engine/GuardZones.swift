@@ -300,9 +300,12 @@ extension GameState {
     func moveEnded(_ h: Hero) {
         if !pendingGuardChecks.contains(where: { $0 === h }) { pendingGuardChecks.append(h) }
     }
+    /// A battle with an army waits for the combat screen: the player's army against another
+    /// army, or the player's town attacked (pendingTownDefence).
+    var heroBattleWaiting: Bool { pendingHeroBattle != nil || pendingTownDefence != nil }
     /// Something waits for the player (a dialog, a battle, a stack charging).
     var adventureBusy: Bool {
-        charge != nil || armyCharge != nil || pendingBattle != nil || pendingFlee != nil || pendingJoin != nil || pendingHeroBattle != nil || pendingSiege != nil || pendingTrade != nil
+        charge != nil || armyCharge != nil || pendingBattle != nil || pendingFlee != nil || pendingJoin != nil || heroBattleWaiting || pendingSiege != nil || pendingTrade != nil
             || chestOffer != nil || question != nil || choice != nil || teleportChoice != nil || hireOpen != nil
             || dwellingOpen != nil || heroPick != nil || skillDialog != nil || shopOpen != nil || sanctuaryOpen != nil || puzzleOpen != nil || levelUp != nil || booty != nil || battleUnderway
             || !scripts.messages.isEmpty

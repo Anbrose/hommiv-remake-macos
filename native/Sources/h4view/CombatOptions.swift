@@ -170,7 +170,7 @@ extension Renderer {
     /// The battle as a save keeps it, or nil where it cannot be saved (a map script's battle, a test).
     func combatRecord() -> SaveGame.SavedCombat? {
         guard let cs = combat, let b = cs.battle, let g = game, let h = cs.hero, !cs.busy else { return nil }
-        var c = g.savedCombat(hero: h, enemy: cs.enemy, monster: cs.placed == nil ? nil : cs.monsterIndex, placed: cs.placed, town: cs.siegeTown, battle: b)
+        var c = g.savedCombat(hero: h, enemy: cs.enemy, monster: cs.placed == nil ? nil : cs.monsterIndex, placed: cs.placed, town: cs.siegeTown, battle: b)   // (a town's defence: by its garrison)
         c?.screen = cs.savedScreen
         return c
     }

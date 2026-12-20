@@ -136,7 +136,7 @@ extension CombatScreen {
             })
         case .summon(let id):
             appear(id, spell: nil, at: now)
-        case .teleported, .displaced, .revived, .phantom, .bodiesGone:
+        case .teleported, .displaced, .revived, .phantom, .bodiesGone, .bodiesHidden:
             special(e, spell: nil, caster: nil, at: now)
         case .luck(let id, let good):
             // rolled as the blow that follows is worked out; shown when it lands
@@ -428,7 +428,7 @@ extension CombatScreen {
             case .die(let id):
                 if let i = strikes.lastIndex(where: { $0.target == id }) { strikes[i].dies = true }
                 else { strikes.append(Strike(attacker: caster, target: id, damage: 0, killed: shownCount[id] ?? 0, left: 0, dies: true)) }
-            case .teleported, .displaced, .revived, .phantom, .bodiesGone, .obstacle: specials.append(e)
+            case .teleported, .displaced, .revived, .phantom, .bodiesGone, .bodiesHidden, .obstacle: specials.append(e)
             default: break parse
             }
             queue.removeFirst()
@@ -712,6 +712,12 @@ extension CombatScreen {
                     guard let self = self, !b.unit(id).alive else { return }
                     self.hidden.insert(id); self.alphaLevel[id] = nil
                 })
+            }
+        case .bodiesHidden(let id):
+            // all the bodies rose into a stack on exactly its cells: the corpse goes at once (0x805c37)
+            afterFall(id, at: t) { [weak self] _ in
+                guard let self = self, !b.unit(id).alive else { return }
+                self.hidden.insert(id); self.alphaLevel[id] = nil
             }
         case .phantom(let id, let of):
             // the copy at alpha 10 / 15, sliding from the original to its own place (0x87d050)

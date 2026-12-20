@@ -117,24 +117,70 @@ final class SpellLogicTests: XCTestCase {
         XCTAssertFalse(b.canTarget(125, by: h, corpse))
     }
 
-    /// The raised stack rises where the bodies lie (0x8058f0 places it at the corpse, 0x87bac0),
-    /// not next to the caster: in place of a used-up corpse of the same size, else as near it as there is room.
-    func testRaisedStackRisesAtTheCorpse() {
+    /// Raising (0x8058f0): the spell's animation plays on the bodies (0x575960); the new stack goes
+    /// by the caster (0x87bac0 anchored on [spell+0x2c], 0x805afa), wherever the corpse lies. A
+    /// corpse with every body used fades (0x5f4030), unless the stack landed on exactly its cells with
+    /// the same footprint: then it vanishes at once and the stack takes its facing (0x805b97-0x805c5a).
+    func testRaisedStackRisesByTheCaster() {
         let skel = creature("skeleton", hp: 8, exp: 6), imp = creature("imp", hp: 4)
-        for (n, size) in [(20, 2), (20, 1), (200, 2)] {
+        var landed = 0, apart = 0
+        let cases: [(n: Int, size: Int, onSpot: Bool)] = [(20, 2, false), (20, 1, false), (200, 2, false), (20, 2, true)]
+        for seed in 0..<12 { for (n, size, onSpot) in cases {
             let b = Battle(field: field, attackers: [hero(level: 10, skills: ["death": 1], spells: [125])],
-                           defenders: [fighter(imp, n, size: size), fighter(creature("peasant", speed: 1), 5)], seed: 1, tables: tables([skel, imp]))
+                           defenders: [fighter(imp, n, size: size), fighter(creature("peasant", speed: 1), 5)], seed: seed, tables: tables([skel, imp]))
             let h = b.units.first { $0.side == 0 }!, corpse = b.units.first { $0.keyword == "imp" }!
-            corpse.stats.count = 0; corpse.deathHandled = true
+            corpse.stats.count = 0; corpse.deathHandled = true; corpse.facing = "e"
+            // the nearest places to the caster's centre, as 0x87bac0 sees them
+            func nearest() -> [Int] {
+                var best: [Int] = [], bestD = Int.max
+                let cx = h.x * 16 + h.size * 8, cy = h.y * 16 + h.size * 8
+                for x in 0..<Battlefield.size { for y in 0..<Battlefield.size where b.field.fits(x, y, size: 2) && !b.overlaps(x, y, 2, except: -1) {
+                    let dx: Int = x * 16 + 16 - cx, dy: Int = y * 16 + 16 - cy
+                    let d = dx * dx + dy * dy
+                    if d < bestD { bestD = d; best = [x * 100 + y] } else if d == bestD { best.append(x * 100 + y) }
+                } }
+                return best
+            }
+            if onSpot, let s = nearest().first { corpse.x = s / 100; corpse.y = s % 100 }
+            let spots = nearest()
             _ = b.takeEvents()
             XCTAssertTrue(b.cast(125, on: corpse.id))
-            // the raise animation plays on the bodies (0x8058f0)
-            XCTAssertTrue(b.takeEvents().contains { if case .spellHit(corpse.id, 125, 0, _, _) = $0 { return true }; return false })
+            let ev = b.takeEvents()
+            XCTAssertTrue(ev.contains { if case .spellHit(corpse.id, 125, 0, _, _) = $0 { return true }; return false })
             let raised = b.units.first { $0.keyword == "skeleton" }!
-            let d = abs(raised.x - corpse.x) + abs(raised.y - corpse.y), dh = abs(raised.x - h.x) + abs(raised.y - h.y)
-            XCTAssertLessThanOrEqual(d, 2, "n \(n) size \(size): raised at \(raised.x),\(raised.y), corpse \(corpse.x),\(corpse.y), hero \(h.x),\(h.y)")
-            XCTAssertLessThan(d, dh)
-        }
+            XCTAssertTrue(spots.contains(raised.x * 100 + raised.y), "seed \(seed) n \(n) size \(size): raised at \(raised.x),\(raised.y), hero \(h.x),\(h.y)")
+            let gone = ev.contains { if case .bodiesGone(corpse.id) = $0 { return true }; return false }
+            let hid = ev.contains { if case .bodiesHidden(corpse.id) = $0 { return true }; return false }
+            if n == 200 { XCTAssertFalse(gone || hid); XCTAssertGreaterThan(b.deadCount(corpse), 0); continue }
+            XCTAssertEqual(b.deadCount(corpse), 0)
+            if raised.x == corpse.x && raised.y == corpse.y && size == 2 {
+                landed += 1
+                XCTAssertTrue(hid && !gone); XCTAssertEqual(raised.facing, "e")
+            } else {
+                if onSpot { apart += 1 }
+                XCTAssertTrue(gone && !hid); XCTAssertNotEqual(raised.facing, "e")
+            }
+        } }
+        XCTAssertGreaterThan(landed, 0)
+        XCTAssertGreaterThan(apart, 0)
+    }
+
+    /// A second raise joins the stack the spell raised before (0x577fc0); the emptied corpse fades.
+    func testSecondRaiseJoinsTheRaisedStack() {
+        let skel = creature("skeleton", hp: 8, exp: 6), imp = creature("imp", hp: 4)
+        let b = Battle(field: field, attackers: [hero(level: 10, skills: ["death": 1], spells: [125], sp: 200)],
+                       defenders: [fighter(imp, 2), fighter(imp, 3), fighter(creature("peasant", speed: 1), 5)], seed: 1, tables: tables([skel, imp]))
+        let imps = b.units.filter { $0.keyword == "imp" }
+        for c in imps { c.stats.count = 0; c.deathHandled = true }
+        XCTAssertTrue(b.cast(125, on: imps[0].id))
+        let first = b.units.filter { $0.keyword == "skeleton" }
+        XCTAssertEqual(first.count, 1)
+        let before = first[0].stats.count
+        _ = b.takeEvents()
+        b.raise(125, power: 13, by: b.units.first { $0.side == 0 }!, from: imps[1])
+        XCTAssertEqual(b.units.filter { $0.keyword == "skeleton" }.count, 1)
+        XCTAssertGreaterThan(first[0].stats.count, before)
+        XCTAssertTrue(b.takeEvents().contains { if case .bodiesGone(imps[1].id) = $0 { return true }; return false })
     }
 
     /// Resurrection (0x804020): power 92 x pct, capped by the wounds plus the dead it can have back.

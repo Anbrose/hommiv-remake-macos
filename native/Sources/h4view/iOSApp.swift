@@ -133,11 +133,14 @@ protocol TouchTarget: UIView {
     func touchDown(_ p: CGPoint) -> Bool
     func touchLifted(_ p: CGPoint, slid: Bool)
     func touchAimCancelled()
+    /// A finger resting on a press that drags (a quantity bar): the hold stays a left press.
+    func touchHoldDrags(_ p: CGPoint) -> Bool
 }
 extension TouchTarget {
     func touchDown(_ p: CGPoint) -> Bool { false }
     func touchLifted(_ p: CGPoint, slid: Bool) {}
     func touchAimCancelled() {}
+    func touchHoldDrags(_ p: CGPoint) -> Bool { false }
 }
 
 extension MapView: TouchTarget {
@@ -153,13 +156,24 @@ extension MapView: TouchTarget {
         return PointerEvent(location: CGPoint(x: f.x, y: bounds.height - f.y), deltaX: d.x * contentScaleFactor, deltaY: d.y * contentScaleFactor, clickCount: clicks)
     }
     func touchMoved(_ p: CGPoint) { pointerMoved(event(p)) }
-    func touchPressed(_ p: CGPoint) { pointerDown(event(p)) }
+    func touchPressed(_ p: CGPoint) {
+        let c = holdCanvas(p)
+        sliderGrab = renderer.sliderGrab(x: c.0, y: c.1)
+        pointerDown(event(p))
+    }
     func touchDragged(_ p: CGPoint, by d: CGPoint) {
         pointerMoved(event(p))
+        if sliderGrab != nil { sliderGrab?.moved = true; sliderGrab?.drag(to: holdCanvas(p).0); return }   // the bar's thumb follows the finger
         if renderer.inCombat, splitDialog == nil { return }   // the battlefield does not pan
         pointerDragged(event(p, d))
     }
-    func touchReleased(_ p: CGPoint, clicks: Int) { pointerUp(event(p, clicks: clicks)) }
+    func touchReleased(_ p: CGPoint, clicks: Int) {
+        if let g = sliderGrab {
+            sliderGrab = nil
+            if g.moved { return }   // the drag set the count already
+        }
+        pointerUp(event(p, clicks: clicks))
+    }
     func touchHeld(_ p: CGPoint) {
         if renderer.inCombat { renderer.clearTouchPreview() }   // the creature window opens
         let c = holdCanvas(p)
@@ -170,6 +184,10 @@ extension MapView: TouchTarget {
     func touchLifted(_ p: CGPoint, slid: Bool) { combatTouchLifted(p, slid: slid) }
     func touchAimCancelled() { combatTouchCancelled() }
     func touchHoldEnded(_ p: CGPoint) { rightPointerUp(event(p)) }
+    func touchHoldDrags(_ p: CGPoint) -> Bool {
+        let c = holdCanvas(p)
+        return renderer.sliderGrab(x: c.0, y: c.1) != nil
+    }
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { startTicking() }
@@ -288,6 +306,11 @@ final class GameViewController: UIViewController, UIDocumentPickerDelegate {
         if !aiming { v.touchMoved(p) }
         holdTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
             guard let self = self, self.phase == .pending, let v = self.content else { return }
+            if !self.aiming, v.touchHoldDrags(self.start) {   // a resting finger on a bar: it drags from here
+                self.phase = .dragging
+                v.touchPressed(self.start)
+                return
+            }
             self.phase = .holding
             v.touchHeld(self.start)
         }

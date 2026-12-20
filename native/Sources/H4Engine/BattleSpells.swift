@@ -726,6 +726,9 @@ extension Battle {
             used = min(dead, (made * hpRaised + hpDead - 1) / hpDead)
         }
         guard made > 0 else { return }
+        // animation.spell.Raise Skeletons plays on the bodies first (0x8058f0), whether the raised
+        // creatures make a new stack or join the one this spell raised before
+        events.append(.spellHit(unit: t.id, spell: spell, damage: 0, killed: 0, left: t.stats.count))
         t.permanentlyLost += used
         let corpse = !t.alive && deadCount(t) == 0 ? t : nil
         if corpse != nil { events.append(.bodiesGone(unit: t.id)) }
@@ -734,7 +737,10 @@ extension Battle {
 
     /// A summoned or raised stack of `creature` on the caster's side (0x87bdd0): a second cast adds
     /// to the stack this spell brought before (0x577fc0); otherwise a new stack is placed next to
-    /// the caster (0x87bac0). Returns the stack, or nil when there is no room.
+    /// the caster (0x87bac0), a raised one in place of / next to its corpse. NOTE: 0x8058f0 hands
+    /// 0x87bac0 the caster ([spell+0x2c], 0x805afa) as the anchor too, so the exe would put a raised
+    /// stack by the caster unless the corpse lies there; the remake keeps it at the corpse on purpose.
+    /// Returns the stack, or nil when there is no room.
     @discardableResult
     func summon(_ cr: CreatureDef, count: Int, spell: Int, by u: Unit, at corpse: Unit? = nil, phantomOf: Combatant? = nil, copyOf: Int? = nil) -> Unit? {
         if let old = units.first(where: { $0.alive && $0.summoned && $0.summonedBy == spell && $0.side == side(of: u) && $0.keyword == cr.keyword }) {

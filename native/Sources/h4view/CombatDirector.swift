@@ -695,7 +695,9 @@ extension CombatScreen {
         case .revived(let id, let sp, let count, let rose):
             // the effect, the rise (the die animation backwards) at the same time, "+N"
             hidden.remove(id)
-            showEffect(CombatScreen.effectKeyword(sp), on: id, at: t, sound: sp)
+            // a raising spell's animation played on the corpse (its .spellHit); Resurrection / Rebirth on the stack
+            let raising = RuleTables.spells[sp].kind == "summoning" && RuleTables.spells[sp].has("Bodies")
+            if !raising { showEffect(CombatScreen.effectKeyword(sp), on: id, at: t, sound: sp) }
             if rose { dead.insert(id); play(id, "die", at: t, reverse: true) }
             if let s = shownCount[id] { shownCount[id] = s + count }
             if showOtherNumbers { floatOver(b.unit(id), [("+\(count)", nil)], since: t) }

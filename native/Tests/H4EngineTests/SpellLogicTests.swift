@@ -117,6 +117,26 @@ final class SpellLogicTests: XCTestCase {
         XCTAssertFalse(b.canTarget(125, by: h, corpse))
     }
 
+    /// The raised stack rises where the bodies lie (0x8058f0 places it at the corpse, 0x87bac0),
+    /// not next to the caster: in place of a used-up corpse of the same size, else as near it as there is room.
+    func testRaisedStackRisesAtTheCorpse() {
+        let skel = creature("skeleton", hp: 8, exp: 6), imp = creature("imp", hp: 4)
+        for (n, size) in [(20, 2), (20, 1), (200, 2)] {
+            let b = Battle(field: field, attackers: [hero(level: 10, skills: ["death": 1], spells: [125])],
+                           defenders: [fighter(imp, n, size: size), fighter(creature("peasant", speed: 1), 5)], seed: 1, tables: tables([skel, imp]))
+            let h = b.units.first { $0.side == 0 }!, corpse = b.units.first { $0.keyword == "imp" }!
+            corpse.stats.count = 0; corpse.deathHandled = true
+            _ = b.takeEvents()
+            XCTAssertTrue(b.cast(125, on: corpse.id))
+            // the raise animation plays on the bodies (0x8058f0)
+            XCTAssertTrue(b.takeEvents().contains { if case .spellHit(corpse.id, 125, 0, _, _) = $0 { return true }; return false })
+            let raised = b.units.first { $0.keyword == "skeleton" }!
+            let d = abs(raised.x - corpse.x) + abs(raised.y - corpse.y), dh = abs(raised.x - h.x) + abs(raised.y - h.y)
+            XCTAssertLessThanOrEqual(d, 2, "n \(n) size \(size): raised at \(raised.x),\(raised.y), corpse \(corpse.x),\(corpse.y), hero \(h.x),\(h.y)")
+            XCTAssertLessThan(d, dh)
+        }
+    }
+
     /// Resurrection (0x804020): power 92 x pct, capped by the wounds plus the dead it can have back.
     func testResurrectionCap() {
         let squire = creature("squire", alignment: "life", hp: 10)

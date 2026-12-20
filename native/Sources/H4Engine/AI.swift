@@ -268,6 +268,13 @@ extension GameState {
     /// chests, the first choice), its fights quickly resolved.
     func aiUse(_ h: Hero, _ p: MapScene.Placed) {
         let msgs = scripts.messages.count, fl = floaters.count, snd = sounds.count, lg = log.count
+        if let i = town(for: p), towns[i].owned, !heroes.contains(where: { $0 === h }),
+           !towns[i].garrison.isEmpty || !towns[i].garrisonHeroes.isEmpty {
+            // one of the player's garrisoned towns: never resolved out of his sight -- the battle
+            // waits for him, his garrison defending (EnemyHeroes.swift, defendTown)
+            defendTown(i, against: h)
+            return
+        }
         if let i = town(for: p), !towns[i].garrison.isEmpty, towns[i].owner != h.owner {
             // a garrisoned town: the siege resolved at once
             let t = tables

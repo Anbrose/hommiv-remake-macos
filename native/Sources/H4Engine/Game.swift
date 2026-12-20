@@ -442,6 +442,9 @@ public final class GameState {
     public var pendingSiege: (hero: Hero, town: Int)?
     /// A battle with an enemy hero army waiting for the combat screen.
     public var pendingHeroBattle: (hero: Hero, enemy: Hero)?
+    /// A computer army's attack on one of the player's towns being fought (EnemyHeroes.swift):
+    /// `defender` is the garrison gathered into an army for the battle (pendingHeroBattle's hero).
+    public var townDefence: (defender: Hero, town: Int)?
     /// The "Spoils of War" dialog after a won battle (Booty.swift): open while non-nil.
     public var booty: Booty?
     /// Two of the player's armies met (the trade): the army screen of the two waits for the UI.
@@ -1157,7 +1160,8 @@ public final class GameState {
     /// Where a hero retreats to: the player's nearest town (none: the hero cannot retreat,
     /// "no_town_after_retreat.combat").
     public func retreatTown(for hero: Hero) -> Int? {
-        towns.indices.filter { towns[$0].owned }.min { a, b in
+        if let td = townDefence, td.defender === hero { return nil }   // a town's garrison has nowhere to go
+        return towns.indices.filter { towns[$0].owned }.min { a, b in
             let da = (towns[a].x - hero.x) * (towns[a].x - hero.x) + (towns[a].y - hero.y) * (towns[a].y - hero.y)
             let db = (towns[b].x - hero.x) * (towns[b].x - hero.x) + (towns[b].y - hero.y) * (towns[b].y - hero.y)
             return da < db

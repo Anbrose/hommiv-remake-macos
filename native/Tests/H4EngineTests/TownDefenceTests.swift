@@ -104,13 +104,16 @@ final class TownDefenceTests: XCTestCase {
     func testDefendersSurrenderToAnotherTown() throws {
         let g = try ComputerTurnTests().game()
         let (e, i, p) = try setUp(g, heroes: 1)
-        guard let k = g.towns.indices.first(where: { $0 != i && placed(g, $0) != nil }) else { throw XCTSkip("one town") }
+        func far(_ t: Int) -> Bool { let dx = g.towns[t].x - g.towns[i].x, dy = g.towns[t].y - g.towns[i].y; return g.towns[t].z != g.towns[i].z || dx * dx + dy * dy >= 100 }
+        guard let k = g.towns.indices.first(where: { $0 != i && placed(g, $0) != nil && far($0) }) else { throw XCTSkip("one town") }
         for t in g.towns.indices where t != i { g.towns[t].owned = false; if g.towns[t].owner == g.map.humanColour { g.towns[t].owner = nil } }
         g.acting(as: e.owner) { g.aiUse(e, p) }
-        // the town under attack is the player's only one: too close to surrender to
-        XCTAssertNil(g.defenceSurrenderTown())
+        // the town under attack is the player's only one: it is never the one to go to (0x7e4410's
+        // excluded town), so there is no town ("no_town_after_surrender.combat", reason 7)
+        XCTAssertNil(g.defenceSurrenderTown().town)
+        XCTAssertEqual(g.defenceSurrenderTown().refusal, .noTown)
         g.towns[k].owned = true; g.towns[k].owner = g.map.humanColour
-        XCTAssertEqual(g.defenceSurrenderTown(), k)
+        XCTAssertEqual(g.defenceSurrenderTown().town, k)
         let keeper = g.towns[i].garrisonHeroes[0]
         g.finishTownDefence(won: false, garrison: [Hero.Stack(creature: weak, count: 4)], attackerArmy: e.army, value: 0, surrenderedTo: k)
         // the garrison stands at the other town's gate as an army; the town falls

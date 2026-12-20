@@ -353,6 +353,7 @@ final class CombatScreen {
         let heroes = h.members
         let army: [(alignment: String, undead: Bool)] = heroes.map { ($0.alignment, false) } + h.army.compactMap { st in t.creature(st.creature).map { ($0.alignment, Combatant(creature: $0, count: 1).has("undead")) } }
         let bonus = ArmyBonuses(heroes: heroes)
+        let places = g.armyPlaces(h)   // each one's slot of the creature array (0x62df10)
         var out: [Battle.Fighter] = []
         for (k, hh) in heroes.enumerated() {
             var st = g.heroCombatant(hh)
@@ -362,21 +363,25 @@ final class CombatScreen {
             let model = hh.combatModels(shooter: st.shooter, tables: t).first { actor($0) != nil } ?? fallback
             let book = Caster(hero: hh, spellPoints: g.spellPoints(hh))
             let itemMove = hh.artifactEffects.filter { $0.type == 0x05 && ($0.target == 0 || $0.target == 5) }.reduce(0) { $0 + $1.amount } / 300
-            out.append(Battle.Fighter(stats: st, keyword: hh.keyword, actor: actor(model) != nil ? model : fallback, size: actor(model)?.size ?? actor(fallback)?.size ?? 4, move: max(1, 24 + itemMove), shots: st.shots, slot: k, caster: book, adventureEffects: hh.adventureEffects))
+            out.append(Battle.Fighter(stats: st, keyword: hh.keyword, actor: actor(model) != nil ? model : fallback, size: actor(model)?.size ?? actor(fallback)?.size ?? 4, move: max(1, 24 + itemMove), shots: st.shots, slot: places[k], caster: book, adventureEffects: hh.adventureEffects))
         }
         for (k, s) in h.army.enumerated() {
             guard let cd = t.creature(s.creature) else { continue }
             var st = Combatant(creature: cd, count: s.count)
             st.morale = Battle.armyMorale(own: cd.alignment, army: army) + g.objectMorale(h, alignment: cd.alignment, undeadOrMechanical: st.has("undead") || st.has("mechanical"))
             bonus.apply(&st)
-            out.append(Battle.Fighter(stats: st, keyword: cd.keyword, actor: actorName(cd), size: actor(actorName(cd))?.size ?? 4, move: cd.move + bonus.moveThirds, shots: cd.shots, slot: k + heroes.count, adventureEffects: s.adventureEffects))
+            out.append(Battle.Fighter(stats: st, keyword: cd.keyword, actor: actorName(cd), size: actor(actorName(cd))?.size ?? 4, move: cd.move + bonus.moveThirds, shots: cd.shots, slot: places[k + heroes.count], adventureEffects: s.adventureEffects))
         }
         return out
     }
     /// A battle between the player's army (attacking, bottom left) and an enemy hero's army.
-    func start(game g: GameState, hero h: Hero, enemy e: Hero, terrain: UInt8, variant: UInt8 = 0, ships: [String]? = nil) {
+    /// A battle between the player's army and another player's. `defending`: the computer's army
+    /// walked into the player's (0x80eb70 hands the moving army to the context as the attacker),
+    /// so it is side 0 and the player commands side 1 (the local side, results +0xf8).
+    func start(game g: GameState, hero h: Hero, enemy e: Hero, terrain: UInt8, variant: UInt8 = 0, ships: [String]? = nil, defending: Bool = false) {
         guard let t = g.tables else { return }
-        hero = h; enemy = e; placed = nil; siegeTown = nil; defendedTown = nil; garrison = nil; sideOwners = [h.owner, e.owner]
+        hero = h; enemy = e; placed = nil; siegeTown = nil; defendedTown = nil; garrison = nil
+        sideOwners = defending ? [e.owner, h.owner] : [h.owner, e.owner]
         let seed = g.day * 977 + h.x * 31 + h.y
         fieldName = "generated.\(terrain).\(variant).\(seed)"
         field = generatedField(terrain: terrain, variant: variant, seed: seed, tables: t)
@@ -384,13 +389,15 @@ final class CombatScreen {
         Combatant.abilityKeywords = t.abilityKeywords
         guard let f = field else { return }
         strings = t.strings
-        battle = Battle(field: f, attackers: armyFighters(game: g, h, tables: t), defenders: armyFighters(game: g, e, tables: t), seed: seed,
+        let (a, d) = defending ? (e, h) : (h, e)
+        battle = Battle(field: f, attackers: armyFighters(game: g, a, tables: t), defenders: armyFighters(game: g, d, tables: t), seed: seed,
                         formations: ships == nil ? (.loose, .loose) : (.ship, .ship), tables: t)
+        battle?.localSide = defending ? 1 : 0
         attachModels()
         var pieces = (1...6).map { "combat.music.\($0)" }
         let r = seed % 6; pieces = Array(pieces[r...] + pieces[..<r])
         sound?.playMusic(first: "combat.start", then: pieces)
-        resetPlayback(); resultShownAt = nil; result = nil; showResults = false; floaters = []; actionMessage = nil; attackMode = [:]; autoCombat = false; surrendered = false
+        resetPlayback(); resultShownAt = nil; result = nil; showResults = false; floaters = []; actionMessage = nil; attackMode = [:]; autoCombat = false; surrendered = false; quickOnly = false
         begin()
     }
 
@@ -436,7 +443,7 @@ final class CombatScreen {
         var pieces = (1...6).map { "combat.music.\($0)" }
         let r = seed % 6; pieces = Array(pieces[r...] + pieces[..<r])
         sound?.playMusic(first: "combat.start", then: pieces)
-        resetPlayback(); resultShownAt = nil; result = nil; showResults = false; floaters = []; actionMessage = nil; attackMode = [:]; autoCombat = false; surrendered = false
+        resetPlayback(); resultShownAt = nil; result = nil; showResults = false; floaters = []; actionMessage = nil; attackMode = [:]; autoCombat = false; surrendered = false; quickOnly = false
         begin()
     }
 
@@ -480,7 +487,7 @@ final class CombatScreen {
         var pieces = (1...6).map { "combat.music.\($0)" }
         let r = seed % 6; pieces = Array(pieces[r...] + pieces[..<r])
         sound?.playMusic(first: "combat.start", then: pieces)
-        resetPlayback(); resultShownAt = nil; result = nil; showResults = false; floaters = []; actionMessage = nil; attackMode = [:]; autoCombat = false; surrendered = false
+        resetPlayback(); resultShownAt = nil; result = nil; showResults = false; floaters = []; actionMessage = nil; attackMode = [:]; autoCombat = false; surrendered = false; quickOnly = false
         begin()
     }
 
@@ -500,7 +507,7 @@ final class CombatScreen {
         }
         battle = Battle(field: f, attackers: armyFighters(game: g, h, tables: t), defenders: defenders, seed: seed, tables: t)
         attachModels()
-        resetPlayback(); resultShownAt = nil; result = nil; showResults = false; floaters = []; actionMessage = nil; attackMode = [:]; autoCombat = false; surrendered = false
+        resetPlayback(); resultShownAt = nil; result = nil; showResults = false; floaters = []; actionMessage = nil; attackMode = [:]; autoCombat = false; surrendered = false; quickOnly = false
     }
 
     /// The battle places the stacks spells bring with their real combat actors and footprints.
@@ -513,7 +520,24 @@ final class CombatScreen {
     var pendingResume: SaveGame.SavedCombat?
     /// The battle is set up: a saved one is put back (the stacks as saved, the dead lying, the
     /// spell-made ground drawn as it was, nothing playing), then the fight goes on.
+    /// Quick Combat for the next battle (the option [0xac117b], or "Use Quick Combat" against a
+    /// fleeing stack): its seed. The battle is set up as usual, then fought out by the quick rules
+    /// (Battle.settleQuickly) and only the results dialog shows, over the adventure map (0x848770
+    /// -> 0x7fc440 -> 0x6a9e30; the combat window never opens).
+    var quickNext: Int?
+    /// The battle was settled by the quick rules: the results dialog over the map.
+    var quickOnly = false
     func begin() {
+        if let seed = quickNext, let b = battle {
+            quickNext = nil; pendingResume = nil
+            b.settleQuickly(seed: seed)
+            resetPlayback()
+            quickOnly = true
+            let won = b.localWon ?? false
+            result = (won, b.round); showResults = true
+            sound?.playMusic(won ? "combat.win" : "combat.lose", loop: false)
+            return
+        }
         guard let r = pendingResume, let b = battle else { pump(); return }
         pendingResume = nil
         b.restore(r.battle)

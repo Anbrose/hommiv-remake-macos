@@ -156,14 +156,20 @@ extension GameState {
             }
         }
     }
-    /// A town's standard event (slot 1 when captured, 3 when visited).
+    /// A town's standard event (t_town 0x89cb80): slot 0 when attacked (0x896480), 1 when captured
+    /// (0x896830), 2 when an attack is repelled (0x8965e0: result codes 0..3 and 8), 3 when visited --
+    /// for any attacking player, the computer's too. The event (town +0xac + slot*4) runs when its
+    /// filter (0x7d2d70) takes the town's owner (0x44c930; a neutral town: the mask's bit 6); its text
+    /// goes to the map's current player (0x4d8740 → 0x705ca0, shown only to a human); the context is
+    /// the town, its garrison (+0x54), the army (+0x74) and the army's owner as the opposing player.
     public func runTownEvent(_ town: Int, slot: Int, previousOwner: Int? = nil, hero: Hero? = nil) {
         guard let list = scripts.townEvents[town] else { return }
+        let owner = townOwner(towns[town])
         for i in list.indices where list[i].enabled {
-            if case .builtin(let s) = list[i].kind, s == slot, applies(list[i], to: human) {
-                let c = ScriptContext(current: human, owner: towns[town].owner, opposing: previousOwner ?? human, town: town, hero: hero)
-                run(event: &scripts.townEvents[town]![i], c)
-            }
+            guard case .builtin(let s) = list[i].kind, s == slot else { continue }
+            guard owner.map({ filterTakes(list[i], colour: $0) }) ?? (list[i].players & 0x40 != 0) else { continue }
+            let c = ScriptContext(current: actingColour, owner: owner, opposing: previousOwner ?? hero?.owner ?? actingColour, town: town, hero: hero)
+            run(event: &scripts.townEvents[town]![i], c)
         }
         runContinuous()
     }

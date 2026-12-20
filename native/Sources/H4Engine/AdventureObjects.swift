@@ -489,7 +489,12 @@ extension GameState {
         dialogueSound(p.type == "academy" || p.type == "sphinx" ? 3 : 15)
     }
     /// Experience for one hero (not shared with the army).
+    /// A computer player's hero has no level-up dialog: it takes its levels at once, each skill
+    /// picked from the offer (Hero.levelUp / autoPick).
     func giveExperience(_ n: Int, toOnly h: Hero) {
+        if h.owner != map.humanColour, !heroes.contains(where: { $0 === h }) {
+            h.gainExperience(n, tables: tables, random: &random); return
+        }
         h.experience += n
         if Hero.level(for: h.experience) > h.level, !levelUpQueue.contains(where: { $0 === h }) { levelUpQueue.append(h) }
         nextLevelUp()   // (no floating text: only a picked-up pile floats one, re/pickups_spec.md)

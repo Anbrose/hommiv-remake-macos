@@ -198,6 +198,20 @@ public final class Battle {
     public internal(set) var events: [Event] = [] { didSet { version &+= 1 } }
     public internal(set) var experience = 0
     public private(set) var finished: Bool? = nil
+
+    /// Quick Combat (the option [0xac117b] -> 0x80a596, t_quick_combat 0x8462f0 run by 0x848660):
+    /// the battle is fought out by the quick rules from the deployed stacks as they stand, the units
+    /// left as it leaves them, and only the results dialog follows (0x848770 -> 0x7fc440 ->
+    /// 0x7fc4a0 -> 0x6a9e30, for a local human side). Both sides strike even when a human
+    /// fights (the difficulty's factor 0x80a618 is only for battles without one).
+    public func settleQuickly(seed: Int) {
+        let a = units.filter { $0.side == 0 && !$0.summoned }, d = units.filter { $0.side == 1 && !$0.summoned }
+        let r = QuickCombat.fight(attackers: a.map(\.stats), defenders: d.map(\.stats), seed: seed)
+        for (u, c) in zip(a, r.attackers) { u.stats = c }
+        for (u, c) in zip(d, r.defenders) { u.stats = c }
+        experience = r.experience; round = r.rounds; finished = r.attackerWon
+        order = []; events = []
+    }
     /// The side the local (human) player commands; the computer commands the other one. The
     /// combat window keeps it (+0x468 / +0x474 per side, 0x5737e0; the results dialog's +0xf8):
     /// side 0 when the player's army attacks, side 1 when a computer army attacks one of his

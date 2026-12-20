@@ -50,7 +50,7 @@ extension GameState {
         if let t = town { return SaveGame.SavedCombat(kind: .siege, hero: h, town: t, battle: snap) }
         if let e = enemy {
             guard let k = enemyHeroes.firstIndex(where: { $0 === e }) else { return nil }
-            return SaveGame.SavedCombat(kind: .hero, hero: h, enemy: k, aiAttacking: aiAttacking ? true : nil, battle: snap)
+            return SaveGame.SavedCombat(kind: .hero, hero: h, enemy: k, aiAttacking: battle.localSide == 1 ? true : nil, battle: snap)
         }
         guard let m = monster, m < monsters.count, let p = placed, monsters[m].bank != "script" else { return nil }
         return SaveGame.SavedCombat(kind: .monster, hero: h, monster: m, placed: .init(x: p.cellX, y: p.cellY, z: monsters[m].z, name: p.name), battle: snap)

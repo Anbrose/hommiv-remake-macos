@@ -448,7 +448,7 @@ public final class GameState {
     public var townDefence: TownDefence?
     /// A town's garrison gathered into one army for a battle (gatherGarrison): the town, the
     /// army's leader and what the leader had of its own before.
-    var gatheredGarrison: (town: Int, lead: Hero, companions: [Hero], army: [Hero.Stack])?
+    var gatheredGarrison: (town: Int, lead: Hero, companions: [Hero], army: [Hero.Stack], rowKeys: [String?])?
     /// The "Spoils of War" dialog after a won battle (Booty.swift): open while non-nil.
     public var booty: Booty?
     /// Two of the player's armies met (the trade): the army screen of the two waits for the UI.
@@ -1061,8 +1061,17 @@ public final class GameState {
     public var pendingBattle: (hero: Hero, monster: Int, placed: MapScene.Placed)?
     /// A loaded combat save waiting for the combat screen to start its battle and lay this over it.
     public var resumeCombat: SaveGame.SavedCombat? = nil
-    /// Use the quick-combat rules instead of the combat screen (tests, --walk snapshots).
+    /// Use the quick-combat rules instead of the combat screen: the player's Quick Combat option
+    /// ([0xac117b], 0x7c9100), the computer's turns, tests and --walk snapshots.
     public var quickCombatOnly = false
+    /// A screen that shows a quick battle's results dialog (0x848770 for a local human side): the
+    /// player's own quick battles wait for it as battles (pendingBattleQuick) instead of being
+    /// settled out of sight; off for tests.
+    public var quickCombatDialog = false
+    /// The waiting battle is to be fought by the quick rules (its results dialog only).
+    public var pendingBattleQuick = false
+    /// The quick rules' seed for a battle of this army.
+    public func quickSeed(_ h: Hero) -> Int { day * 131 + h.x * 17 + h.y }
 
     /// Fight a wandering monster stack next to the hero: hand it to the combat screen, or
     /// resolve it at once with the quick-combat rules.
@@ -1082,9 +1091,11 @@ public final class GameState {
     /// The battle itself (0x80a080): the combat screen, or the quick-combat rules.
     func startBattle(hero: Hero, monsterAt i: Int, _ p: MapScene.Placed, quick: Bool) {
         guard let t = tables, let c = t.creature(monsters[i].creature) else { return }
-        if !quick { pendingBattle = (hero, i, p); return }
+        if !quick || (quickCombatDialog && acting == nil && heroes.contains(where: { $0 === hero })) {
+            pendingBattle = (hero, i, p); pendingBattleQuick = quick; return
+        }
         let result = QuickCombat.fight(attackers: combatants(of: hero), defenders: [Combatant(creature: c, count: monsters[i].count)],
-                                       seed: day * 131 + hero.x * 17 + hero.y)
+                                       seed: quickSeed(hero))
         if ProcessInfo.processInfo.environment["H4DEBUG"] != nil { for l in result.log.prefix(12) { print("  " + l) } }
         let survivors = quickSurvivors(of: hero, result.attackers)
         finishBattle(hero: hero, monsterAt: i, p, won: result.attackerWon, army: survivors, monstersLeft: result.defenders.first?.count ?? 0, experience: result.experience, rounds: result.rounds)

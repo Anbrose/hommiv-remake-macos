@@ -319,6 +319,7 @@ extension Renderer {
         out += townRowQuads()
         out += townDialogQuads().modal()   // the windows from here on are modal: what is under one takes no press
         out += caravanQuads().modal()
+        out += prisonQuads().modal()
         out += shopQuads().modal()
         out += hireQuads().modal()
         out += marketQuads().modal()
@@ -337,6 +338,7 @@ extension Renderer {
         guard let ts = town, let g = game, let i = townOpen, i < g.towns.count else { return }
         if prompt != nil { _ = messageBoxClick(x: x, y: y); return }
         if caravanUI != nil { caravanClick(x: x, y: y); return }
+        if prison != nil { prisonClick(x: x, y: y); return }
         if townDialog != nil { _ = townDialogClick(x: x, y: y); return }
         if townButtonHit("ok", x: Renderer.townOK.0, y: Renderer.townOK.1, x, y) { closeTown(); return }
         if ts.hit(ts.hotspot("Menu_Button_Released"), x, y) { openTownMenu(); return }
@@ -359,7 +361,7 @@ extension Renderer {
     /// A right click on the town screen: a building describes itself (0x8b9360 on every button's
     /// right-click slot); it stays until OK.
     func townScreenRightClick(x: Float, y: Float) {
-        guard townOpen != nil, townDialog == nil, caravanUI == nil, prompt == nil, menu == nil, market == nil, hire == nil, shop == nil else { return }
+        guard townOpen != nil, townDialog == nil, caravanUI == nil, prison == nil, prompt == nil, menu == nil, market == nil, hire == nil, shop == nil else { return }
         if let hit = townBuildingHit(x, y), TownView.rightClick(hit.id) == .describe { describeBuilding(hit.id) }
     }
     /// The recruit dialog for a creature (0x8b50d0), starting at the most that can be bought:
@@ -381,8 +383,7 @@ extension Renderer {
         case .mageGuild: openMageGuild()
         case .recruit:
             if let c = g.buildingDef(t, id)?.creature { openRecruit(c) }
-        case .prison:   // no prisoners are kept in towns here: the window only says the cells are empty (0x8a6b98)
-            prompt = (text("town_prison_no_prisoners.misc", "The prison cells are empty."), false, nil)
+        case .prison: openPrison(i)   // 0x8b8680
         case .treasury:
             var items: [(picture: UILayer?, caption: String)] = []
             if let gold = materialIcon("Gold", size: 64) { items.append((gold, Renderer.grouped(t.treasuryInterest))) }
@@ -428,7 +429,7 @@ extension Renderer {
         shop = ShopState(offer: o, panel: ui?.dialog("Blacksmith.\(o.panel)")); sound?.play("dialogue.marketplace")
     }
     /// The town menu (0x8b2b60): a scroll menu at the menu button's top-left with the town's actions.
-    /// (Prison, transformer, seminary, university, shipyard and governor entries have no window
+    /// (Transformer, seminary, university, shipyard and governor entries have no window
     /// in this build and are left out.) The menu is moved up so that it fits on the screen [G].
     func openTownMenu() {
         guard let g = game, let i = townOpen, let ts = town else { return }
@@ -442,6 +443,7 @@ extension Renderer {
             let name = g.buildingDef(t, 10)?.name ?? "Blacksmith"
             items.append((text("town_use_blacksmith.misc", "Purchase Equipment").replacingOccurrences(of: "%blacksmith", with: name), { [weak self] in self?.openTownBlacksmith() }))
         }
+        if g.isBuiltPublic(t, 8) { items.append((text("town_prison.misc", "Visit Prisoners"), { [weak self] in self?.openPrison(i) })) }   // 0x8b3062
         if g.hasCaravan(i) {   // the caravan's entries (0x8bc680 create, 0x8bc970 view, 0x8bc800 arrivals) [I: their conditions]
             items.append((text("town_create_caravan.misc", "Create Caravans"), { [weak self] in self?.openCaravanCreate(i) }))
             items.append((text("town_view_caravans.misc", "View Caravans"), { [weak self] in self?.openCaravanView(i) }))
@@ -459,14 +461,14 @@ extension Renderer {
     }
     /// The town screen's hot keys: M opens the marketplace (marketplace.hot_keys).
     func townKey(_ chars: String) -> Bool {
-        guard townOpen != nil, townDialog == nil, menu == nil, market == nil, hire == nil, shop == nil, prompt == nil else { return false }
+        guard townOpen != nil, townDialog == nil, prison == nil, menu == nil, market == nil, hire == nil, shop == nil, prompt == nil else { return false }
         if chars.lowercased() == text("marketplace.hot_keys", "M").lowercased() { market = MarketState(k: 3); return true }
         return false
     }
 
     /// Snapshot hooks (H4TOWNDLG, comma separated): "rich" builds every building (not the shipyard) and fills
     /// the treasury and dwellings first; then "click:<id>", "rclick:<id>", "fade:<id>:<ticks>" (bought that many 50 ms ticks ago), "buildlist", "detail", "castle", "recruitcastle", "guild0",
-    /// "guild1", "guildspell" or "menu" opens that window; "novisit" sends the heroes away (no visitor: the
+    /// "guild1", "guildspell" or "menu" opens that window ("prisoners" first fills the prison with nine of other players' heroes); "novisit" sends the heroes away (no visitor: the
     /// empty visiting row), "leave" drags the first garrison place into the visiting row, "close" presses OK.
     func townSnapshot(_ s: String) {
         guard let g = game, let i = townOpen else { return }
@@ -490,6 +492,14 @@ extension Renderer {
             case "leave":   // the first garrison place dragged into the (empty) visiting row
                 if let rows = townRows(), let k = rows[0].firstIndex(where: { $0 != nil }) { townMove(from: (0, k), to: (1, 0), split: false) }
             case "close": closeTown()   // OK: the visiting row's troops become an army outside
+            case "prisoners":   // nine of another player's heroes held here (kept: not the viewer's side)
+                let other = (0..<6).first { $0 != g.map.humanColour && g.team(of: $0) != g.team(of: g.map.humanColour) } ?? 1
+                let models = (g.heroes + g.enemyHeroes).flatMap(\.members).filter { !$0.keyword.isEmpty }
+                g.towns[i].prisoners = models.isEmpty ? [] : (0..<9).map { k in
+                    let m = models[k % models.count], h = Hero(actor: m.actor, x: 0, y: 0)
+                    h.name = m.name; h.keyword = m.keyword; h.alignment = m.alignment; h.heroClass = m.heroClass; h.level = k + 1
+                    return Prisoner(hero: h, player: (other + k) % 6 == g.map.humanColour ? other : (other + k) % 6)
+                }
             case _ where p.hasPrefix("click:"):   // "click:<building id>": that building's left click
                 if let b = Int(p.dropFirst(6)) { townBuildingClicked(b) }
             case _ where p.hasPrefix("fade:"):    // "fade:<building id>:<ticks>": that building bought <ticks> x 50 ms ago (frozen)

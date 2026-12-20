@@ -133,6 +133,7 @@ extension GameState {
             caravansAtCapture(town: i, newOwner: map.humanColour)
             log.append(text("town_captured_town.misc", "You have captured %town_name.").replacingOccurrences(of: "%town_name", with: towns[i].name))
             runTownEvent(i, slot: 1, previousOwner: previous, hero: hero)
+            freePrisonersAtCapture(i)
             waits = awardSpoils(spoils, to: hero, human: true, heroBattle: true)
         } else if let k = retreatedTo {
             towns[i].garrison = garrison

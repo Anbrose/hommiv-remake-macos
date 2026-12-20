@@ -41,7 +41,7 @@ extension Renderer {
     }
     func townPress(x: Float, y: Float) {
         townDragAt = nil
-        guard townDialog == nil, caravanUI == nil, let r = townRing(at: x, y), let rows = townRows(), rows[r.row][r.k] != nil else { townDrag = nil; return }
+        guard townDialog == nil, caravanUI == nil, prison == nil, let r = townRing(at: x, y), let rows = townRows(), rows[r.row][r.k] != nil else { townDrag = nil; return }
         townDrag = r
     }
     /// The pointer moved with the button down: the lifted stack follows it (the system pointer hides).
@@ -108,7 +108,7 @@ extension Renderer {
     func closeTown() {
         if let g = game, let i = townOpen, g.visitingArmy(town: i) == nil, townSpare.contains(where: { $0 != nil }) { g.leaveTown(i, spare: townSpare) }
         townSpare = []; townOffer = nil; townSelected = nil; townDrag = nil; townDragAt = nil; game?.townVisitor = nil
-        townSplitOn = false; townFade = nil
+        townSplitOn = false; townFade = nil; prison = nil
         townOpen = nil
     }
 

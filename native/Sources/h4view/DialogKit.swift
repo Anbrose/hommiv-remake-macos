@@ -118,6 +118,10 @@ extension Renderer {
         if splitDialog != nil { return splitKey(code) }
         if game?.skillDialog != nil, prompt == nil, game?.scripts.messages.isEmpty != false { return skillDialogKey(code) }
         if caravanUI != nil, prompt == nil { return caravanKey(code) }
+        if prison != nil, prompt == nil {   // [I: Enter / Esc press the close button]
+            if code == 36 || code == 76 || code == 53 { buttonClick(); prison = nil }
+            return true
+        }
         if spellBook != nil { return spellBookKey(code) }
         if thievesGuildOpen {   // the ok button's hot key is Enter (0x7d2970(0xd)); Escape closes it as well
             if code == 36 || code == 76 || code == 53 { buttonClick(); thievesGuildOpen = false }

@@ -124,6 +124,9 @@ public struct SaveGame: Codable {
         public var garrisonBackpack: [Int]? = nil
         public var growthRemainder: [String: Int]? = nil
         public var prisoners: [HeroState]? = nil
+        /// The player each prisoner was taken from (town+0x158's second field), in prisoner order;
+        /// absent in older saves: the hero's own owner.
+        public var prisonerPlayers: [Int]? = nil
     }
     public struct CellFlag: Codable { public var x, y: Int; public var on: Bool }
     public struct CellCount: Codable { public var x, y: Int; public var count: Int; public var owned: Bool? = nil; public var fourteenths: Int? = nil
@@ -171,7 +174,8 @@ extension GameState {
                                                  available: t.available, builtToday: t.builtToday, guildSpells: t.guildSpells, garrison: g,
                                                  garrisonHeroes: t.garrisonHeroes.map { garrisonState($0) }, garrisonBackpack: savedGarrisonBackpack(t),
                                                  growthRemainder: t.growthRemainder,
-                                                  prisoners: t.prisoners.isEmpty ? nil : t.prisoners.map { SaveGame.state(of: $0) }))
+                                                  prisoners: t.prisoners.isEmpty ? nil : t.prisoners.map { SaveGame.state(of: $0.hero) },
+                                                  prisonerPlayers: t.prisoners.isEmpty ? nil : t.prisoners.map(\.player)))
         }
         let mineFlags: [SaveGame.CellFlag] = mines.map { SaveGame.CellFlag(x: $0.x, y: $0.y, on: $0.owned) }
         let dwellingCounts: [SaveGame.CellCount] = dwellings.map { SaveGame.CellCount(x: $0.x, y: $0.y, count: $0.available, owned: $0.owned, fourteenths: $0.fourteenths, owner: $0.owner, guards: $0.guards, guardFraction: $0.guardFraction, visited: $0.visited.sorted()) }
@@ -249,7 +253,10 @@ extension GameState {
             towns[i].garrisonHeroes = (t.garrisonHeroes ?? []).map { SaveGame.hero(from: $0, tables: tables) }
             towns[i].garrisonBackpack = t.garrisonBackpack ?? []
             towns[i].growthRemainder = t.growthRemainder ?? [:]
-            towns[i].prisoners = (t.prisoners ?? []).map { SaveGame.hero(from: $0, tables: tables) }
+            towns[i].prisoners = (t.prisoners ?? []).enumerated().map { k, s in
+                let h = SaveGame.hero(from: s, tables: tables)
+                return Prisoner(hero: h, player: t.prisonerPlayers.flatMap { k < $0.count ? $0[k] : nil } ?? h.owner)
+            }
         }
         for m in s.mines { if let i = mines.firstIndex(where: { $0.x == m.x && $0.y == m.y }) { mines[i].owned = m.on } }
         for d in s.dwellings { if let i = dwellings.firstIndex(where: { $0.x == d.x && $0.y == d.y }) { dwellings[i].available = d.count; dwellings[i].owned = d.owned ?? false; dwellings[i].fourteenths = d.fourteenths ?? 0

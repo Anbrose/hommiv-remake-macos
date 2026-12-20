@@ -449,7 +449,7 @@ extension GameState {
         if !camped.isEmpty {
             let hs = camped.flatMap { $0.heroes }
             let creatures = camped.contains { !$0.stacks.isEmpty }
-            towns[t].prisoners += hs
+            towns[t].prisoners += camped.flatMap { c in c.heroes.map { Prisoner(hero: $0, player: c.owner) } }   // 0x89deb0 {hero, the caravan's player}
             caravans.removeAll { c in camped.contains { $0 === c } }
             let kind = !hs.isEmpty && creatures ? "both" : !hs.isEmpty ? "heroes" : "creatures"
             let names = townList(hs.map { $0.name })

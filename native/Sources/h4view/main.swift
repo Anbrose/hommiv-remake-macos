@@ -819,6 +819,10 @@ final class MapView: MTKView {
     var dragged: Float = 0
     /// A press that ended a Window of the Magi's playback: its release does nothing else.
     var swallowMouseUp = false
+#if os(iOS)
+    /// A quantity bar the finger holds (iOSSliderDrag.swift).
+    var sliderGrab: SliderGrab?
+#endif
     var cursors: GameCursors?
     var cursorName = "normal"
     var cursorFrame = 0

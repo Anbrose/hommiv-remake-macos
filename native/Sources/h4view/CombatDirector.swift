@@ -18,6 +18,7 @@ extension CombatScreen {
             if case .summon(let id) = e { hidden.insert(id) }
             if case .phantom(let id, _) = e { hidden.insert(id) }
             if case .revived(let id, _, _, true) = e, lastCount[id] == nil { hidden.insert(id) }   // a stack raised anew
+            if case .bodiesHidden(_, let by) = e { raisedInPlace.insert(by) }
             // a stack keeps the count it had until the blow or spell that cuts it lands on screen
             switch e {
             case .melee(_, let t, _, let k, let l), .shoot(_, let t, _, let k, let l), .effect(let t, _, _, let k, let l), .spellHit(let t, _, _, let k, let l):
@@ -702,6 +703,12 @@ extension CombatScreen {
             let raising = RuleTables.spells[sp].kind == "summoning" && RuleTables.spells[sp].has("Bodies")
             if !raising { showEffect(CombatScreen.effectKeyword(sp), on: id, at: t, sound: sp) }
             if rose { dead.insert(id); play(id, "die", at: t, reverse: true) }
+            // a raised stack starts at alpha 0 (0x87bac0) and fades in as it rises (0x5f4010 at
+            // 0x805d27), unless it took its corpse's place at alpha 15 (0x805c5a)
+            if raising && rose {
+                if raisedInPlace.remove(id) != nil { alphaLevel[id] = nil }
+                else { alphaLevel[id] = 0; fade(id, from: 0, to: 15, at: t) }
+            }
             if let s = shownCount[id] { shownCount[id] = s + count }
             if showOtherNumbers { floatOver(b.unit(id), [("+\(count)", nil)], since: t) }
         case .bodiesGone(let id):
@@ -713,7 +720,7 @@ extension CombatScreen {
                     self.hidden.insert(id); self.alphaLevel[id] = nil
                 })
             }
-        case .bodiesHidden(let id):
+        case .bodiesHidden(let id, _):
             // all the bodies rose into a stack on exactly its cells: the corpse goes at once (0x805c37)
             afterFall(id, at: t) { [weak self] _ in
                 guard let self = self, !b.unit(id).alive else { return }

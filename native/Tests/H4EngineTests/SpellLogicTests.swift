@@ -150,7 +150,7 @@ final class SpellLogicTests: XCTestCase {
             let raised = b.units.first { $0.keyword == "skeleton" }!
             XCTAssertTrue(spots.contains(raised.x * 100 + raised.y), "seed \(seed) n \(n) size \(size): raised at \(raised.x),\(raised.y), hero \(h.x),\(h.y)")
             let gone = ev.contains { if case .bodiesGone(corpse.id) = $0 { return true }; return false }
-            let hid = ev.contains { if case .bodiesHidden(corpse.id) = $0 { return true }; return false }
+            let hid = ev.contains { if case .bodiesHidden(corpse.id, raised.id) = $0 { return true }; return false }
             if n == 200 { XCTAssertFalse(gone || hid); XCTAssertGreaterThan(b.deadCount(corpse), 0); continue }
             XCTAssertEqual(b.deadCount(corpse), 0)
             if raised.x == corpse.x && raised.y == corpse.y && size == 2 {
@@ -163,6 +163,42 @@ final class SpellLogicTests: XCTestCase {
         } }
         XCTAssertGreaterThan(landed, 0)
         XCTAssertGreaterThan(apart, 0)
+    }
+
+    /// The bodies a raise uses (0x805967-0x80599c, added at 0x805d02): min(the dead, ceil(+0x4c /
+    /// the dead one's hit points)), +0x4c = power x the raised one's hit points (0x806770) -- not
+    /// what the raised creatures are worth: 10 skeletons (8 hp) from 20-hp bodies use 6 of them.
+    func testRaiseUsesTheBodiesTheExeCounts() {
+        let skel = creature("skeleton", hp: 8, exp: 6), big = creature("ogre", hp: 20)
+        let b = Battle(field: field, attackers: [hero(level: 10, skills: ["death": 1], spells: [125])],
+                       defenders: [fighter(big, 10), fighter(creature("peasant", speed: 1), 5)], seed: 1, tables: tables([skel, big]))
+        let h = b.units.first { $0.side == 0 }!, corpse = b.units.first { $0.keyword == "ogre" }!
+        corpse.stats.count = 0; corpse.deathHandled = true
+        XCTAssertEqual(b.power(125, by: h), 13)
+        XCTAssertTrue(b.cast(125, on: corpse.id))
+        XCTAssertEqual(b.units.first { $0.keyword == "skeleton" }?.stats.count, 10)   // min(13, 10, ceil(200 / 8))
+        XCTAssertEqual(b.deadCount(corpse), 4)                                          // 10 - min(10, ceil(13 x 8 / 20))
+    }
+
+    /// No free place by the caster (0x87bac0 fails, 0x805b04): nothing rises and no body is used,
+    /// but the animation on the bodies has played and the cast is spent (0x8058f0 is the apply step).
+    func testRaiseWithNoRoomUsesNothing() {
+        let skel = creature("skeleton", hp: 8, exp: 6), imp = creature("imp", hp: 4)
+        let b = Battle(field: field, attackers: [hero(level: 10, skills: ["death": 1], spells: [125])],
+                       defenders: [fighter(imp, 20), fighter(creature("peasant", speed: 1), 5)], seed: 1, tables: tables([skel, imp]))
+        let h = b.units.first { $0.side == 0 }!, corpse = b.units.first { $0.keyword == "imp" }!
+        corpse.stats.count = 0; corpse.deathHandled = true
+        let p = b.units.first { $0.keyword == "peasant" }!
+        b.units.append(Battle.Unit(id: 99, side: 1, stats: p.stats, keyword: "peasant", actor: p.actor, size: Battlefield.size, move: 0, shots: 0, x: 0, y: 0))
+        let sp = h.caster!.spellPoints
+        _ = b.takeEvents()
+        XCTAssertTrue(b.cast(125, on: corpse.id))
+        let ev = b.takeEvents()
+        XCTAssertNil(b.units.first { $0.keyword == "skeleton" })
+        XCTAssertEqual(b.deadCount(corpse), 20)
+        XCTAssertLessThan(h.caster!.spellPoints, sp)
+        XCTAssertTrue(ev.contains { if case .spellHit(corpse.id, 125, 0, _, _) = $0 { return true }; return false })
+        XCTAssertFalse(ev.contains { if case .bodiesGone = $0 { return true }; if case .bodiesHidden = $0 { return true }; return false })
     }
 
     /// A second raise joins the stack the spell raised before (0x577fc0); the emptied corpse fades.

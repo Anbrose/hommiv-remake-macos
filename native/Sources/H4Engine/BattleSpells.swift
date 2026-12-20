@@ -705,28 +705,32 @@ extension Battle {
         if t.stats.count > before { events.append(.revived(unit: t.id, spell: spell, count: t.stats.count - before, rose: before == 0)) }
         if amt > 0 && before == t.stats.count { events.append(.spellHit(unit: t.id, spell: spell, damage: -amt, killed: 0, left: t.stats.count)) }
     }
-    /// Raising (0x8058f0 / 0x8067b0): Raise Skeletons / Ghost / Vampires make min(power, the dead,
-    /// ceil(dead x their hit points / the raised one's)) of their creature (power is already divided
-    /// by its Experience); Animate Dead and Death Call raise the corpse's own creature, power in hit
-    /// points. They join the caster's side as a summoned stack (merging with an earlier one of the
-    /// same spell and creature); the bodies used are gone for good.
+    /// Raising (0x8058f0): power p is the spell's power (0x40ccd0; for Raise X already divided by
+    /// the raised creature's Experience). Raise Skeletons / Ghost / Vampires (vtable 0x990610) make
+    /// min(p, the dead, ceil(dead x their hit points / the raised one's)) (+0x50 = 0x8067b0, in hit
+    /// points); Animate Dead and Death Call (vtable 0x9904cc) raise the corpse's own creature,
+    /// min(p, dead x hit points) hit points of it (+0x50 = 0x8058a0). Either way the bodies used are
+    /// min(the dead, ceil(+0x4c / the dead one's hit points)) (0x805967-0x80599c, added to the
+    /// target's +0xb8 at 0x805d02), +0x4c being p x the raised one's hit points (0x806770) or p
+    /// (0x803b50). They join the caster's side as a summoned stack (merging with an earlier one of
+    /// the same spell and creature); the bodies used are gone for good.
     func raise(_ spell: Int, power p: Int, by u: Unit, from t: Unit) {
         let dead = deadCount(t)
         let hpDead = max(1, t.stats.hitPoints)
-        let made: Int, used: Int, cr: CreatureDef
+        let made: Int, pool: Int, cr: CreatureDef
         if spell == 2 || spell == 24 {
             guard let own = tables?.creature(t.keyword) else { return }
             cr = own
-            let amt = min(p, dead * hpDead)
-            made = (amt + hpDead - 1) / hpDead
-            used = made
+            made = (min(p, dead * hpDead) + hpDead - 1) / hpDead
+            pool = p
         } else {
             guard let r = tables?.creature(RuleTables.spells[spell].creature) else { return }
             cr = r
             let hpRaised = max(1, r.hitPoints)
             made = min(p, dead, (dead * hpDead + hpRaised - 1) / hpRaised)
-            used = min(dead, (made * hpRaised + hpDead - 1) / hpDead)
+            pool = p * hpRaised
         }
+        let used = min(dead, (pool + hpDead - 1) / hpDead)
         guard made > 0 else { return }
         // animation.spell.Raise Skeletons plays on the bodies first (0x575960 at 0x80595a), whether
         // the raised creatures make a new stack or join the one this spell raised before
@@ -769,7 +773,7 @@ extension Battle {
         nu.caster = Caster(creature: cr.keyword, spellPoints: cr.spellPoints, spellPower: cr.spellPower)
         units.append(nu)
         if useBodies(), let c = raisedFrom?.corpse {
-            if c.x == x && c.y == y && c.size == nu.size { nu.facing = c.facing; events.append(.bodiesHidden(unit: c.id)) }
+            if c.x == x && c.y == y && c.size == nu.size { nu.facing = c.facing; events.append(.bodiesHidden(unit: c.id, by: nu.id)) }
             else { events.append(.bodiesGone(unit: c.id)) }
         }
         // a phantom slides off its original, a raised stack rises from the bodies, a summon fades in

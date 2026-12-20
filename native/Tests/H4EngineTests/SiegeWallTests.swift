@@ -100,6 +100,24 @@ final class SiegeWallTests: XCTestCase {
         XCTAssertTrue(b.takeEvents().contains { if case .shoot = $0 { return true }; return false })
     }
 
+    /// Line-of-sight spells (Magic Fist) use the shot trace (0x5707f0 -> 0x56ff60): a wall only
+    /// blocks them when it lies more than 4 cells from the target (casting in) or from the caster
+    /// (casting out) -- a stack just behind the wall can be struck from outside.
+    func testLineOfSightSpellOverTheWall() {
+        let fist = RuleTables.spells.firstIndex { $0.keyword == "magic fist" }!
+        var st = Combatant(hero: "hero", level: 10)
+        st.speed = 30
+        let mage = Battle.Fighter(stats: st, keyword: "hero", actor: "hero", size: 2, move: 10, shots: 0,
+                                  caster: Caster(level: 10, skills: ["order_magic": 3], spells: [fist], spellPoints: 50))
+        let (b, u, t) = siege(mage, fighter(creature("guard")))
+        u.x = 60; u.y = 49; t.x = 45; t.y = 49; b.version += 1   // right behind the gate
+        XCTAssertTrue(b.canTarget(fist, by: u, t), "a stack just behind the wall is in sight")
+        u.x = 60; u.y = 30; t.x = 45; t.y = 30; b.version += 1   // right behind a wall section
+        XCTAssertTrue(b.canTarget(fist, by: u, t))
+        t.x = 20; t.y = 30; b.version += 1
+        XCTAssertFalse(b.canTarget(fist, by: u, t), "deep inside, the wall hides it (0x56ff60 reports 2)")
+    }
+
     // MARK: teleport and Bind Flyer
 
     /// A teleporter searches as a flyer but pays nothing for the wall (0x60d79d) and goes as far as

@@ -134,8 +134,10 @@ extension Battle {
         if s.has("Mind"), !negate, t.stats.has("undead") || t.stats.has("mechanical") || t.stats.has("elemental") || t.stats.has("mind_immunity") { return false }
         if s.has("Fire"), t.stats.has("fire_resistance") { return false }
         if s.has("Cold"), t.stats.has("cold_resistance") { return false }
-        // Line of sight (0x5b6c60 -> 0x5707f0): only castle walls block it
-        if s.has("LoS"), !anySide, t.id != u.id, field.castleLevel > 0, !onTower(u), field.crossesWall(u.centre, t.centre) { return false }
+        // Line of sight (0x5b6c60 -> 0x5707f0): the same trace as a shot (0x56ff60), refused only
+        // when it reports 2 -- a wall more than 4 cells from the target (casting in) or from the
+        // caster (casting out); a stack just behind the wall, or a caster on a tower, still sees.
+        if s.has("LoS"), !anySide, t.id != u.id, !shotOverWallOK(u, t) { return false }
         switch spell {
         case 61, 32: if t.stats.isHero || !(t.stats.alignment == "death" || t.stats.has("undead")) { return false }   // Holy Word / Shout: death or undead, no heroes (0x5b4f4a)
         case 114, 34: if t.stats.alignment != "life" { return false }   // Prayer, Unholy Song: Life stacks (0x5b4fdf)

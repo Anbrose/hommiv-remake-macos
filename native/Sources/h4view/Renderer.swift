@@ -1409,19 +1409,22 @@ final class Renderer: NSObject, MTKViewDelegate {
         if battleShown, let g = game, let cs = combat, let pb = g.pendingBattle, cs.battle == nil {
             let cell = g.map.cells[g.level][pb.hero.x * g.map.size + pb.hero.y]
             cs.pendingResume = g.resumeCombat; g.resumeCombat = nil   // a loaded combat save
+            cs.quickNext = g.pendingBattleQuick ? g.quickSeed(pb.hero) : nil
             cs.start(game: g, hero: pb.hero, monsterAt: pb.monster, pb.placed, terrain: cell?.type ?? 1, variant: cell?.variant ?? 0,
                      ships: GameState.shipField(attacker: pb.hero.boat, defender: nil))
-            g.pendingBattle = nil
+            g.pendingBattle = nil; g.pendingBattleQuick = false
         }
         if let g = game, let cs = combat, let ps = g.pendingSiege, cs.battle == nil {
             let tw = g.towns[ps.town]
             cs.pendingResume = g.resumeCombat; g.resumeCombat = nil   // a loaded combat save
+            cs.quickNext = g.quickCombatOnly && cs.pendingResume == nil ? g.quickSeed(ps.hero) : nil   // the Quick Combat option (0x7c9100)
             cs.startSiege(game: g, hero: ps.hero, town: ps.town, terrain: tw.terrain)
             g.pendingSiege = nil
         }
         if battleShown, let g = game, let cs = combat, let d = g.pendingTownDefence, cs.battle == nil {
             // a computer army attacks one of the player's towns: he defends it (TownBattles.swift)
             cs.pendingResume = g.resumeCombat; g.resumeCombat = nil   // a loaded combat save
+            cs.quickNext = g.quickCombatOnly && cs.pendingResume == nil ? g.quickSeed(d.attacker) : nil
             cs.startTownDefence(game: g, d, terrain: g.towns[d.town].terrain)
             g.pendingTownDefence = nil
         }
@@ -1430,7 +1433,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             // the attacker's ship is the lower deck (the computer's army attacks when aiAttacking)
             let ships = g.aiAttacking ? GameState.shipField(attacker: pb.enemy.boat, defender: pb.hero.boat) : GameState.shipField(attacker: pb.hero.boat, defender: pb.enemy.boat)
             cs.pendingResume = g.resumeCombat; g.resumeCombat = nil   // a loaded combat save
-            cs.start(game: g, hero: pb.hero, enemy: pb.enemy, terrain: cell?.type ?? 1, variant: cell?.variant ?? 0, ships: ships)
+            cs.quickNext = g.quickCombatOnly && cs.pendingResume == nil ? g.quickSeed(pb.hero) : nil
+            cs.start(game: g, hero: pb.hero, enemy: pb.enemy, terrain: cell?.type ?? 1, variant: cell?.variant ?? 0, ships: ships, defending: g.aiAttacking)
             g.aiAttacking = false
             g.pendingHeroBattle = nil
         }
@@ -1439,12 +1443,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         let inTown = townOpen != nil && town != nil
         refreshShroud()
         // the win / lose window replaces the adventure screen (0x4c5d00 closes the frame)
-        let mapList = inTown || inCombat || endGame != nil ? [] : quads(at: time)
+        let quickResults = combat?.quickOnly ?? false   // a quick battle's results over the map
+        let mapList = inTown || (inCombat && !quickResults) || endGame != nil ? [] : quads(at: time)
 #if os(iOS)
         layoutWide()
 #endif
         var uiList = endGame != nil ? endGameQuads(now: Date()) + finalScoreQuads()
-            : (inCombat ? combatQuads(now: now) : inTown ? townScreenQuads() : uiQuads()) + abilityPopupQuads() + cheatBoxQuads()
+            : (inCombat ? (quickResults ? uiQuads() + combatResultQuads().modal() : combatQuads(now: now)) : inTown ? townScreenQuads() : uiQuads()) + abilityPopupQuads() + cheatBoxQuads()
 #if os(iOS)
         uiList = centreLargeModal(uiList)
 #endif

@@ -169,6 +169,7 @@ func makeGameView(_ all: [String], size: CGSize?, centre: (Int, Int)?) throws ->
     renderer.launchArgs = Array(all.dropFirst())
     if session.loadFile != nil { renderer.lastAutosaveDay = game.day }   // a loaded game: its day is saved already (no new autosave until the next day)
     renderer.game = game
+    game.quickCombatDialog = true   // the player's quick battles end in the results dialog (0x848770)
     renderer.resolver = session.resolver
     game.gaitProvider = { [unowned renderer] in renderer.gait($0) }
     renderer.showBlocked = showBlocked

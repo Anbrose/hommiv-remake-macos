@@ -32,9 +32,10 @@ extension GameState {
             lead.owner = townOwner(towns[i]) ?? -1
             lead.backpack = towns[i].garrisonBackpack; towns[i].garrisonBackpack = []
         }
-        gatheredGarrison = (i, lead, lead.companions, lead.army)
+        gatheredGarrison = (i, lead, lead.companions, lead.army, lead.rowKeys)
         lead.companions = Array(hs.dropFirst())
         lead.army = towns[i].garrison.filter { $0.count > 0 }
+        lead.rowKeys = towns[i].rowKeys   // the garrison's own slots: the siege deploys by them (0x62df10)
         refreshHeroless(lead)
         return lead
     }
@@ -47,7 +48,7 @@ extension GameState {
         if g.lead.heroless {
             if towns.indices.contains(g.town) { towns[g.town].garrisonBackpack += g.lead.backpack }
             g.lead.backpack = []
-        } else { g.lead.companions = g.companions; g.lead.army = g.army }
+        } else { g.lead.companions = g.companions; g.lead.army = g.army; g.lead.rowKeys = g.rowKeys }
     }
 
     /// A garrison hero as a save keeps it: the gathered garrison's leader without the garrison.
@@ -78,31 +79,78 @@ extension GameState {
     }
 
     /// A computer army attacks one of the player's garrisoned towns (0x896480 -> 0x80a080 with a
-    /// local human defender, 0x80a786): the combat window opens with the town's walls, the player
-    /// commanding the garrison inside them. [The human's Quick Combat option would resolve it at
-    /// once with the quick-combat results dialog (0x7c9100 -> 0x80a596); the remake has no such
-    /// dialog, so the battle always opens.]
+    /// local human defender, 0x80a786): the town's "attacked" event, then the combat window opens
+    /// with the town's walls, the player commanding the garrison inside them -- or, with his
+    /// Quick Combat option (0x7c9100), the quick rules settle it and only the results dialog
+    /// shows (the combat screen's quickNext, 0x80a596 -> 0x848770).
     func defendTown(_ i: Int, against attacker: Hero) {
         let g = gatherGarrison(i)
         face(attacker, toward: (towns[i].x, towns[i].y))
         attacker.animState = "attack"; attacker.animFrame = 0
+        runTownEvent(i, slot: 0, hero: attacker)   // "attacked" (0x896480 -> 0x89cb80 before the battle)
         let d = TownDefence(town: i, garrison: g, attacker: attacker)
         townDefence = d; pendingTownDefence = d
         log.append("\(attacker.name.isEmpty ? "An enemy army" : attacker.name) attacks \(towns[i].name)!")
     }
 
-    /// Where the town's garrison may surrender to (0x7e6740 -> 0x7e4410 for side 1): another town
-    /// of the player's, the nearest; none when the town under attack is his only one ("town_too_
-    /// close.combat": too close to the battle, 0x7e6d96). Retreat is never possible for a town's
-    /// defenders (+0xc4, 0x7e67ce: "no_retreat_from_town.combat").
-    public func defenceSurrenderTown() -> Int? {
-        guard let d = townDefence else { return nil }
-        let t = towns[d.town]
-        return towns.indices.filter { $0 != d.town && towns[$0].owned }.min { a, b in
-            let da = (towns[a].x - t.x) * (towns[a].x - t.x) + (towns[a].y - t.y) * (towns[a].y - t.y)
-            let db = (towns[b].x - t.x) * (towns[b].x - t.x) + (towns[b].y - t.y) * (towns[b].y - t.y)
-            return da < db
+    /// Why a battle's side may not leave the field (0x7e6740's reasons, +0x74 retreat / +0x7c
+    /// surrender): 3 a town's defenders cannot retreat; from 0x7e4410's search 4 every path is
+    /// blocked, 5 the enemy blocks them, 6 the only town is too close, 7 no town.
+    public enum EscapeRefusal: Int { case fromTown = 3, blocked = 4, blockedByEnemy = 5, tooClose = 6, noTown = 7 }
+
+    /// The town a side leaves the field for (0x7e4410, called by 0x7e6740 with the side's army,
+    /// the battle's town excluded, the path check on and a minimum distance of 10): every town of
+    /// the player's and of his allies' (+0x640 players with the same team +0x2b8), but the
+    /// battle's own; the distance squared dx² + dy², plus |dz| << 16 for another level; one
+    /// closer than 10 only marks "too close"; of the rest the nearest (the later of equally near
+    /// ones) whose gate the army can reach -- else "blocked by the enemy" when an army of another
+    /// side stands there, else "blocked". [The exe's reach test is a path search from the gate
+    /// (0x7e4c60 / 0x7e43c0 / 0x4f9ea0); here a gate cell free of walls and armies, inferred.]
+    public func escapeTown(colour: Int, at p: (x: Int, y: Int, z: Int), excluding battleTown: Int?, army: Hero?) -> (town: Int?, refusal: EscapeRefusal?) {
+        var best: Int? = nil, bestD = 0
+        var tooClose = false, blocked = false, byEnemy = false
+        let side = team(of: colour)
+        for k in towns.indices where k != battleTown {
+            guard let o = townOwner(towns[k]), o == colour || team(of: o) == side else { continue }
+            let dx = towns[k].x - p.x, dy = towns[k].y - p.y
+            let d = dx * dx + dy * dy + abs((towns[k].z - p.z) << 16)
+            if d < 10 * 10 { tooClose = true; continue }
+            if best != nil, d > bestD { continue }
+            if army != nil {
+                switch gateState(k, for: army!) {
+                case .open: break
+                case .enemy: byEnemy = true; continue
+                case .closed: blocked = true; continue
+                }
+            }
+            best = k; bestD = d
         }
+        if let b = best { return (b, nil) }
+        return (nil, byEnemy ? .blockedByEnemy : blocked ? .blocked : tooClose ? .tooClose : .noTown)
+    }
+
+    private enum GateState { case open, closed, enemy }
+    /// Can the army stand at the town's gate: a gate cell passable and free of other armies; an
+    /// army of another team on one of them blocks it as the enemy's.
+    private func gateState(_ k: Int, for army: Hero) -> GateState {
+        let t = towns[k]
+        guard t.z < scenes.count, t.z < passabilities.count,
+              let p = scenes[t.z].placed.first(where: { $0.category == "castle" && $0.cellX == t.x && $0.cellY == t.y }) else { return .open }
+        var enemy = false
+        for c in gateCells(p) {
+            let there = (heroes + enemyHeroes).first { $0 !== army && $0.z == t.z && standingCell($0) == c }
+            if let o = there { if team(of: o.owner) != team(of: army.owner) { enemy = true }; continue }
+            if passabilities[t.z].isFree(c.0, c.1) { return .open }
+        }
+        return enemy ? .enemy : .closed
+    }
+
+    /// Where the town's garrison may surrender to (0x7e6740 for side 1 -> escapeTown with the
+    /// town under attack excluded); the refusal when there is none.
+    public func defenceSurrenderTown() -> (town: Int?, refusal: EscapeRefusal?) {
+        guard let d = townDefence else { return (nil, .noTown) }
+        let t = towns[d.town]
+        return escapeTown(colour: townOwner(t) ?? map.humanColour, at: (t.x, t.y, t.z), excluding: d.town, army: d.garrison)
     }
 
     /// The battle for one of the player's towns is over (the close 0x571db0 -> 0x7fcdb0, then
@@ -126,8 +174,10 @@ extension GameState {
             share(value + theirs.reduce(0) { $0 + ($1.level + 1) * 100 }, among: mine)
             let spoils = takeSpoils(from: e)
             removeEnemy(e)
+            takePrisoners(theirs, loser: e.owner, winner: map.humanColour, winnerHasHeroes: !mine.isEmpty, siegeTown: i, at: (e.x, e.y))
             log.append("\(towns[i].name) holds; the enemy's army is destroyed")
             refreshMovement(e)
+            runTownEvent(i, slot: 2, hero: e)   // "attack repelled" (0x8965e0: codes 0...3)
             if awardSpoils(spoils, to: g, human: true, heroBattle: true) { booty?.garrisonOf = i; return }   // the dialog closes it
             scatterGarrison()
             afterHeroBattle()
@@ -157,12 +207,15 @@ extension GameState {
             _ = awardSpoils(takeSpoils(from: g) + takeStackSpoils(i), to: e, human: false, heroBattle: true)   // a computer winner: booty at once (0x7fdb96)
             scatterGarrison()
             towns[i].garrisonHeroes = []
+            takePrisoners(mine, loser: map.humanColour, winner: e.owner, winnerHasHeroes: !theirs.isEmpty, siegeTown: i, at: (towns[i].x, towns[i].y))
         }
         towns[i].garrison = []
+        let previous = towns[i].owner ?? map.humanColour
         towns[i].owner = e.owner; towns[i].owned = false
         caravansAtCapture(town: i, newOwner: e.owner)
         log.append(text("town_lost_town.misc", "The enemy has taken the town of %town_name.").replacingOccurrences(of: "%town_name", with: towns[i].name))
         refreshMovement(e)
+        runTownEvent(i, slot: 1, previousOwner: previous, hero: e)   // "captured" (0x896830)
         afterHeroBattle()
     }
 
@@ -170,31 +223,75 @@ extension GameState {
     /// out of the player's sight (0x80a080 with no human side: quick combat 0x80a596): the
     /// garrison's heroes and creatures against the attacker; the computer side against the
     /// neutrals strikes with the difficulty's factor (0x80a618: 1.0 / 1.3 / 1.37 / 1.44 / 1.5),
-    /// two computer players fight even. The beaten army's artifacts are the winner's at once
-    /// (0x7fcdb0 -> 0x7fb560); a won town changes hands (0x8965e0).
+    /// two computer players fight even. As for every battle: the town's "attacked" event first
+    /// (0x896480 -> 0x89cb80 slot 0); the winner's heroes share the loser's value (creatures'
+    /// experience x count, (level + 1) x 100 per hero; 0x7fe790), the beaten army's artifacts are
+    /// the winner's at once (0x7fcdb0 -> 0x7fb560), its heroes go to a prison (0x7fde50); then the
+    /// town changes hands with its "captured" event (0x896830, slot 1) or keeps its garrison with
+    /// "attack repelled" (0x8965e0, slot 2).
     func quickTownBattle(_ i: Int, attacker h: Hero) {
         let human = heroes.contains { $0 === h }   // Auto Play: one of the human's armies
+        runTownEvent(i, slot: 0, hero: h)
         let g = gatherGarrison(i)
         let defenders = combatants(of: g)
         let owner = townOwner(towns[i])
+        let attackerValue = armyValue(h), garrisonValue = armyValue(towns[i].garrison) + g.members.reduce(0) { $0 + 100 * ($1.level + 1) }
         var factors: (Double, Double) = (1, 1)
         if !human, owner == nil { factors = (Double([Float(1.0), 1.3, 1.37, 1.44, 1.5][min(4, max(0, difficulty))]), 1) }
         let r = QuickCombat.fight(attackers: combatants(of: h), defenders: defenders, seed: day * 31 + i, factors: factors)
         h.army = quickSurvivors(of: h, r.attackers)
         let kept = quickSurvivors(of: g, r.defenders)
+        let mine = h.members, theirs = g.members
         if r.attackerWon {
+            recordBattleWin(colour: h.owner, winnerValue: armyValue(h), loserValue: garrisonValue)
+            share(garrisonValue, among: mine)
             giveLoot(takeSpoils(from: g) + takeStackSpoils(i), to: h)
             scatterGarrison()
+            takePrisoners(theirs, loser: owner, winner: h.owner, winnerHasHeroes: !mine.isEmpty, siegeTown: i, at: (towns[i].x, towns[i].y))
             let lost = towns[i].owned
             towns[i].garrison = []; towns[i].garrisonHeroes = []
             towns[i].owner = h.owner; towns[i].owned = human
             caravansAtCapture(town: i, newOwner: h.owner)
             if lost { log.append(text("town_lost_town.misc", "The enemy has taken the town of %town_name.").replacingOccurrences(of: "%town_name", with: towns[i].name)) }
+            runTownEvent(i, slot: 1, previousOwner: owner, hero: h)
         } else {
+            if let o = owner { recordBattleWin(colour: o, winnerValue: armyValue(kept), loserValue: attackerValue) }
             g.army = kept; towns[i].garrison = kept
+            share(attackerValue, among: theirs)
             giveLoot(takeSpoils(from: h), to: g)
             scatterGarrison()
+            takePrisoners(mine, loser: h.owner, winner: owner, winnerHasHeroes: !theirs.isEmpty, siegeTown: i, at: (h.x, h.y))
             if human { heroes.removeAll { $0 === h } } else { removeEnemy(h) }
+            runTownEvent(i, slot: 2, hero: h)
+        }
+    }
+
+    /// The beaten army's heroes after a defeat (0x7fde50 for result codes 0 and 4, after its
+    /// artifacts were collected as the winner's spoils): an army of no player (the neutrals) just
+    /// loses them. Otherwise they go to a prison (0x89deb0: town +0x158, hero +0x698 set): the
+    /// battle's town (context +0xc4) when the winning army has heroes (0x63fa40) or its owner
+    /// holds that town (the neutrals' town for a neutral garrison), else the winner's town nearest the battle (straight-line distance,
+    /// 0x7fdf7f; the later of equally near ones); a winner of no player, or one with no town,
+    /// takes none (the heroes are lost with their army). The heroes held are named to a human
+    /// winner or loser: "combat_results_prisoner.misc" (0x7fbe40).
+    func takePrisoners(_ captives: [Hero], loser: Int?, winner: Int?, winnerHasHeroes: Bool, siegeTown: Int?, at p: (x: Int, y: Int)) {
+        guard loser != nil, !captives.isEmpty else { return }
+        var held: Int? = nil
+        if let s = siegeTown, towns.indices.contains(s), winnerHasHeroes || townOwner(towns[s]) == winner { held = s }   // (the neutrals' too: -1 == -1)
+        else if let w = winner {
+            var best = 99_999_999.0   // (0x7fdf6d: the double 0x4197d783fc000000)
+            for k in towns.indices where townOwner(towns[k]) == w {
+                let dx = Double(towns[k].x - p.x), dy = Double(towns[k].y - p.y)
+                let d = (dx * dx + dy * dy).squareRoot()
+                if d <= best { best = d; held = k }
+            }
+        }
+        guard let t = held else { return }
+        for c in captives { c.companions = []; c.army = []; c.path = []; c.plan = []; c.target = nil }
+        towns[t].prisoners += captives
+        if winner == map.humanColour || loser == map.humanColour {
+            scripts.messages.append(GameState.substitute(text("combat_results_prisoner.misc", "The following heroes are held in the %town prison: %heroes."),
+                                                         ["%town": towns[t].name, "%heroes": captives.map(\.name).joined(separator: ", ")]))
         }
     }
 }

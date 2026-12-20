@@ -111,6 +111,21 @@ extension GameState {
     public func garrisonSlots(_ i: Int) -> [ArmySlot?] {
         GameState.layout(towns[i].garrisonHeroes.map { .hero($0) } + towns[i].garrison.map { .stack($0) }, keys: towns[i].rowKeys)
     }
+    /// The army's place (0...6) in its creature array for each hero (h.members) and stack (h.army),
+    /// in that order: what the battle deploys by (0x62df10 walks the array's seven slots).
+    public func armyPlaces(_ h: Hero) -> [Int] {
+        let items: [ArmySlot] = h.members.map { .hero($0) } + h.army.map { .stack($0) }
+        let itemKeys = GameState.keys(of: items.map { Optional($0) })
+        var place = [Int](repeating: -1, count: items.count), taken = Set<Int>()
+        for (k, key) in h.rowKeys.prefix(GameState.rowSlots).enumerated() {
+            guard let key = key, let j = itemKeys.indices.first(where: { place[$0] < 0 && itemKeys[$0] == key }) else { continue }
+            place[j] = k; taken.insert(k)
+        }
+        for j in items.indices where place[j] < 0 {
+            if let k = (0..<GameState.rowSlots).first(where: { !taken.contains($0) }) { place[j] = k; taken.insert(k) } else { place[j] = j }
+        }
+        return place
+    }
     public func garrisonCount(_ i: Int) -> Int { towns[i].garrisonHeroes.count + towns[i].garrison.count }
     public func armySlots(_ h: Hero) -> [ArmySlot?] {
         GameState.layout(h.members.map { .hero($0) } + h.army.map { .stack($0) }, keys: h.rowKeys)

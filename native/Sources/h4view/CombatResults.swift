@@ -136,11 +136,11 @@ extension Renderer {
     func askRetreat() {
         guard let cs = combat, let b = cs.battle, let g = game else { return }
         if cs.defendedTown != nil {   // a town's defenders never retreat (the context's town +0xc4, 0x7e67ce: reason 3)
-            prompt = (text("no_retreat_from_town.combat", "Your town has been surrounded by the enemy, leaving you no path for retreat."), false, nil); return
+            prompt = (escapeRefusal(.fromTown, surrender: false), false, nil); return
         }
-        guard let h = cs.hero, let town = g.retreatTown(for: h) else {
-            prompt = (text("no_town_after_retreat.combat", "You must have a town to retreat."), false, nil); return
-        }
+        guard let h = cs.hero else { return }
+        let found = g.escapeTown(colour: g.map.humanColour, at: (h.x, h.y, h.z), excluding: cs.siegeTown, army: h)
+        guard let town = found.town else { prompt = (escapeRefusal(found.refusal, surrender: false), false, nil); return }
         if let s = shacklesNotice(cs, b, g) { prompt = (s, false, nil); return }
         guard b.units.contains(where: { $0.side == b.localSide && $0.stats.isHero && $0.alive }) else {
             prompt = (text("no_heroes.misc", "Only heroes can retreat from combat.  To keep creatures, you must surrender instead."), false, nil); return
@@ -160,12 +160,10 @@ extension Renderer {
         guard let e = cs.enemy, let h = cs.hero else {
             prompt = (text("no_surrender_to_neutral.misc", "The enemy shows no interest in allowing you to surrender."), false, nil); return
         }
-        let defending = cs.defendedTown != nil
-        guard let town = defending ? g.defenceSurrenderTown() : g.retreatTown(for: h) else {
-            // a town's defenders whose only town is the one under attack: too close (0x7e6d96)
-            prompt = defending ? (text("town_too_close.combat", "The only town you own is too close to this battle to permit a safe retreat."), false, nil)
-                : (text("no_town_after_surrender.combat", "You do not have a town to return to, so you cannot surrender."), false, nil); return
-        }
+        // the town under attack, or the battle's, is never the one to go to (0x7e4410's excluded town)
+        let found = cs.defendedTown != nil ? g.defenceSurrenderTown()
+            : g.escapeTown(colour: g.map.humanColour, at: (h.x, h.y, h.z), excluding: cs.siegeTown, army: h)
+        guard let town = found.town else { prompt = (escapeRefusal(found.refusal, surrender: true), false, nil); return }
         if let s = shacklesNotice(cs, b, g) { prompt = (s, false, nil); return }
         let heroes = b.units.filter { $0.side == b.localSide && $0.stats.isHero && !$0.summoned }.compactMap { cs.heroFor($0) }
         let cost = b.surrenderCost(side: b.localSide, heroes: heroes) { g.tables?.creature($0)?.gold ?? 0 }
@@ -180,6 +178,20 @@ extension Renderer {
             cs.surrendered = true
             b.retreat(); self?.combat?.pump()
         })
+    }
+
+    /// The refusal texts (retreat: jump table 0x57ab70, surrender: 0x57b7c8) for 0x7e6740's reasons.
+    func escapeRefusal(_ r: GameState.EscapeRefusal?, surrender: Bool) -> String {
+        switch r ?? .noTown {
+        case .fromTown: return text("no_retreat_from_town.combat", "Your town has been surrounded by the enemy, leaving you no path for retreat.")
+        case .blocked: return surrender ? text("town_blocked_surrender.combat", "Surrender is not possible at this time.")
+            : text("town_blocked_retreat.combat", "Unfortunately, all paths of retreat are blocked at this time.")
+        case .blockedByEnemy: return surrender ? text("town_blocked_by_enemy_surrender.combat", "It is pointless to surrender.  If you do, your enemy will just attack again.")
+            : text("town_blocked_by_enemy_retreat.combat", "You cannot retreat at this time because all of your towns are under siege.")
+        case .tooClose: return text("town_too_close.combat", "The only town you own is too close to this battle to permit a safe retreat.")
+        case .noTown: return surrender ? text("no_town_after_surrender.combat", "You do not have a town to return to, so you cannot surrender.")
+            : text("no_town_after_retreat.combat", "You must have a town to retreat.")
+        }
     }
 
     /// What the army's heroes keep from the battle: the spell points left, their adventure spells.
@@ -214,20 +226,22 @@ extension Renderer {
             return
         }
         if let cs = combat, let b = cs.battle, let g = game, let h = cs.hero, let e = cs.enemy {   // an enemy hero's army
-            let won = b.finished ?? false
-            keepHeroState(h, b, side: 0)
-            keepHeroState(e, b, side: 1)
+            // the player's side: 0 when he attacked, 1 when the computer's army walked into his
+            let mine = b.localSide, theirs = 1 - b.localSide
+            let won = b.localWon ?? false
+            keepHeroState(h, b, side: mine)
+            keepHeroState(e, b, side: theirs)
             func survivors(_ side: Int) -> [Hero.Stack] { b.survivingStacks(side) }
             if cs.surrendered, let town = cs.retreatTown {   // the army returns to the town whole
-                let army = survivors(0)
+                let army = survivors(mine)
                 g.retreat(hero: h, monsterAt: g.monsters.count, monstersLeft: 0, to: town)
-                h.army = army; e.army = survivors(1); g.pendingHeroBattle = nil
+                h.army = army; e.army = survivors(theirs); g.pendingHeroBattle = nil
                 cs.battle = nil; cs.enemy = nil
                 return
             }
-            let loser = won ? 1 : 0
+            let loser = won ? theirs : mine
             let value = b.units.filter { $0.side == loser && !$0.stats.isHero }.reduce(0) { $0 + ($1.initialCount - $1.stats.count) * $1.stats.experience }
-            g.finishHeroBattle(hero: h, enemy: e, won: won, army: survivors(0), enemyArmy: survivors(1), value: value)
+            g.finishHeroBattle(hero: h, enemy: e, won: won, army: survivors(mine), enemyArmy: survivors(theirs), value: value)
             cs.battle = nil; cs.enemy = nil
             return
         }

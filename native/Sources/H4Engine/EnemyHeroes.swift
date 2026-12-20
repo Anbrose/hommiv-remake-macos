@@ -4,7 +4,7 @@ import Foundation
 /// 0x7fe8a0): the moving army attacks from the bottom left; the winner's living heroes share the
 /// loser's casualties' experience (creatures' Experience x killed, (level + 1) x 100 per hero,
 /// divided by the difficulty for a human winner), weighted by level + 2; the loser's artifacts
-/// are the winner's spoils (Booty.swift); the loser's heroes are taken prisoner.
+/// are the winner's spoils (Booty.swift); the loser's heroes are taken prisoner (takePrisoners).
 extension GameState {
     public func enemyAt(_ x: Int, _ y: Int) -> Hero? { enemyHeroes.first { $0.z == level && $0.x == x && $0.y == y } }
 
@@ -86,12 +86,14 @@ extension GameState {
             share(value + theirs.reduce(0) { $0 + ($1.level + 1) * 100 }, among: mine)
             waits = awardSpoils(takeSpoils(from: enemy), to: hero, human: true, heroBattle: true)
             removeEnemy(enemy)
-            log.append("\(enemy.name)'s army is destroyed; \(theirs.map { $0.name }.joined(separator: ", ")) taken prisoner")
+            takePrisoners(theirs, loser: enemy.owner, winner: map.humanColour, winnerHasHeroes: !mine.isEmpty, siegeTown: nil, at: (enemy.x, enemy.y))
+            log.append("\(enemy.name)'s army is destroyed")
         } else {
             enemy.army = enemyArmy
             share(value + mine.reduce(0) { $0 + ($1.level + 1) * 100 }, among: theirs)
             waits = awardSpoils(takeSpoils(from: hero), to: enemy, human: false, heroBattle: true)
             heroes.removeAll { $0 === hero }
+            takePrisoners(mine, loser: map.humanColour, winner: enemy.owner, winnerHasHeroes: !theirs.isEmpty, siegeTown: nil, at: (hero.x, hero.y))
             log.append("\(hero.name)'s army is destroyed")
         }
         refreshMovement(hero)
@@ -122,7 +124,9 @@ extension GameState {
             hero.army = army
             share(value + gl.members.reduce(0) { $0 + ($1.level + 1) * 100 }, among: hero.members)
             let spoils = takeSpoils(from: gl) + takeStackSpoils(i)
+            let held = gl.members
             scatterGarrison()
+            takePrisoners(held, loser: townOwner(towns[i]), winner: map.humanColour, winnerHasHeroes: !hero.members.isEmpty, siegeTown: i, at: (hero.x, hero.y))
             towns[i].garrison = []; towns[i].garrisonHeroes = []
             let previous = towns[i].owner
             towns[i].owned = true; towns[i].owner = map.humanColour
@@ -137,6 +141,8 @@ extension GameState {
         } else {
             towns[i].garrison = garrison; gl.army = garrison
             giveLoot(takeSpoils(from: hero), to: gl)   // (a heroless garrison: its stacks' backpack)
+            share(armyValue(hero), among: gl.members)   // the beaten army whole: its stacks and heroes (0x7fe790)
+            takePrisoners(hero.members, loser: map.humanColour, winner: townOwner(towns[i]), winnerHasHeroes: !gl.members.isEmpty, siegeTown: i, at: (hero.x, hero.y))
             scatterGarrison()
             runTownEvent(i, slot: 2, hero: hero)   // "attack repelled"
             heroes.removeAll { $0 === hero }

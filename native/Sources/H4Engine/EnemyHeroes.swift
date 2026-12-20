@@ -74,6 +74,9 @@ extension GameState {
     /// A battle between heroes is over: `won` for the player's army. `army` / `enemyArmy` are the
     /// survivors, `value` the experience of the loser's casualties.
     public func finishHeroBattle(hero: Hero, enemy: Hero, won: Bool, army: [Hero.Stack], enemyArmy: [Hero.Stack], value: Int) {
+        if let td = townDefence, td.defender === hero {
+            finishTownDefence(td.town, defender: hero, attacker: enemy, won: won, garrison: army, attackerArmy: enemyArmy, value: value); return
+        }
         clearBattleEffects(hero)
         let mine = hero.members, theirs = enemy.members
         if won { recordBattleWin(colour: map.humanColour, winnerValue: armyValue(hero), loserValue: armyValue(enemy)) }
@@ -98,6 +101,58 @@ extension GameState {
         pendingHeroBattle = nil
         if !waits { afterHeroBattle() }
     }
+    /// A computer army attacks one of the player's towns that holds a garrison: the player fights
+    /// it (as when a computer army attacks one of his armies, aiAttacking), the garrison -- its
+    /// heroes leading, its creatures -- gathered into one army for the battle. Never a quick
+    /// result the player does not see. [inferred from play: the original always opens the combat
+    /// for the town's defender; the walls of a defended siege are not drawn here yet]
+    func defendTown(_ i: Int, against attacker: Hero) {
+        let hs = towns[i].garrisonHeroes
+        let lead: Hero = hs.first ?? { let d = Hero(actor: "", x: 0, y: 0, movement: 0); d.heroless = true; d.name = towns[i].name; return d }()
+        lead.companions = Array(hs.dropFirst())
+        lead.army = towns[i].garrison.filter { $0.count > 0 }
+        lead.owner = map.humanColour; lead.z = towns[i].z
+        lead.x = attacker.x; lead.y = attacker.y   // (the battlefield's terrain: where the attacker stands)
+        refreshHeroless(lead)
+        face(attacker, toward: (towns[i].x, towns[i].y))
+        attacker.animState = "attack"; attacker.animFrame = 0
+        townDefence = (lead, i)
+        pendingHeroBattle = (lead, attacker); aiAttacking = true
+        log.append("\(attacker.name.isEmpty ? "An enemy army" : attacker.name) attacks \(towns[i].name)!")
+    }
+
+    /// The battle for one of the player's towns is over (defendTown): won, the garrison keeps its
+    /// survivors and the attacker is destroyed; lost, the attacker takes the town, the garrison's
+    /// heroes taken prisoner and their artifacts its spoils.
+    func finishTownDefence(_ i: Int, defender d: Hero, attacker e: Hero, won: Bool, garrison: [Hero.Stack], attackerArmy: [Hero.Stack], value: Int) {
+        clearBattleEffects(d)
+        let mine = d.members, theirs = e.members
+        d.companions = []; d.army = []   // the garrison's heroes go back to the town
+        if won {
+            recordBattleWin(colour: map.humanColour, winnerValue: armyValue(garrison) + mine.reduce(0) { $0 + 100 * ($1.level + 1) }, loserValue: armyValue(e))
+            towns[i].garrison = garrison
+            share(value + theirs.reduce(0) { $0 + ($1.level + 1) * 100 }, among: mine)
+            giveLoot(takeSpoils(from: e), to: d)   // (heroless: to its backpack, lost with it)
+            removeEnemy(e)
+            log.append("\(towns[i].name) holds; the enemy's army is destroyed")
+        } else {
+            recordBattleWin(colour: e.owner, winnerValue: armyValue(e), loserValue: armyValue(towns[i].garrison) + mine.reduce(0) { $0 + 100 * ($1.level + 1) })
+            e.army = attackerArmy
+            share(value + mine.reduce(0) { $0 + ($1.level + 1) * 100 }, among: theirs)
+            var loot: [Int] = []
+            for h in mine { loot += h.equipped.compactMap { $0 } + h.backpack; h.equipped = Array(repeating: nil, count: h.equipped.count); h.backpack = [] }
+            giveLoot(loot, to: e)
+            towns[i].garrison = []; towns[i].garrisonHeroes = []
+            towns[i].owner = e.owner; towns[i].owned = false
+            caravansAtCapture(town: i, newOwner: e.owner)
+            log.append(text("town_lost_town.misc", "The enemy has taken the town of %town_name.").replacingOccurrences(of: "%town_name", with: towns[i].name))
+        }
+        refreshMovement(e)
+        townDefence = nil
+        pendingHeroBattle = nil
+        afterHeroBattle()
+    }
+
     /// After a battle (0x4d7800): the end check, the continuous events (0x4ddf30), the end check.
     func afterHeroBattle() {
         checkScenario()

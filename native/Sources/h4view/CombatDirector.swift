@@ -34,6 +34,10 @@ extension CombatScreen {
             }
         }
         queue += events
+        // the battle has already taken the blows off the gate: it keeps the picture for the hit points
+        // it had until each blow lands on screen (otherwise it shows broken from the walk on and the
+        // damage only follows)
+        if shownGateHP == nil, let b = battle, pendingGateDamage > 0 { shownGateHP = b.field.gateHP + pendingGateDamage }
     }
 
     /// Advance the playback to `now`.
@@ -121,7 +125,6 @@ extension CombatScreen {
             // broken gate collapses (its destroyed model, once); the number is white, without an icon
             let u = b.unit(id)
             if let c = b.field.gateCells.first { face(u, toward: ((c / Battlefield.size + 1) * 16, (c % Battlefield.size + 5) * 16)) }
-            if shownGateHP == nil { shownGateHP = b.field.gateHP + pendingGateDamage(after: e) + dmg }
             let state = frameCount(u.actor, "melee_up", u.facing) > 0 ? "melee_up" : "melee"
             play(id, state, at: now, hit: { [weak self] t in
                 guard let self = self else { return }
@@ -772,9 +775,9 @@ extension CombatScreen {
 
     // MARK: the castle gate
 
-    /// Damage of the gate blows still queued after `e` (the gate's hit points before the first
-    /// blow played are what it has now plus everything the queue still holds).
-    func pendingGateDamage(after e: Battle.Event) -> Int {
+    /// Damage of the gate blows still queued (the gate's hit points before the first queued blow
+    /// played are what it has now plus everything the queue holds).
+    var pendingGateDamage: Int {
         queue.reduce(0) { n, q in if case .gateHit(_, let d, _) = q { return n + d }; return n }
     }
     /// The closed picture's frame count (the drawbridge's lowering).

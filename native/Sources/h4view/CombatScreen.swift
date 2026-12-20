@@ -62,6 +62,8 @@ final class CombatScreen {
     var moving: [Int: MoveAnim] = [:]
     /// Stacks not on the field yet (a summon before its spell is released).
     var hidden: Set<Int> = []
+    /// Raised stacks that took their corpse's place (shown at once, no fade in).
+    var raisedInPlace: Set<Int> = []
     /// The luck a stack about to be struck rolled (Battle.Event.luck): shown when that blow lands.
     var pendingLuck: [Int: Bool] = [:]
     /// A swing's hit not yet landed and its end timer, per stack (cut short when the stack starts dying, 0x7dcf60).

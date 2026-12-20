@@ -705,50 +705,60 @@ extension Battle {
         if t.stats.count > before { events.append(.revived(unit: t.id, spell: spell, count: t.stats.count - before, rose: before == 0)) }
         if amt > 0 && before == t.stats.count { events.append(.spellHit(unit: t.id, spell: spell, damage: -amt, killed: 0, left: t.stats.count)) }
     }
-    /// Raising (0x8058f0 / 0x8067b0): Raise Skeletons / Ghost / Vampires make min(power, the dead,
-    /// ceil(dead x their hit points / the raised one's)) of their creature (power is already divided
-    /// by its Experience); Animate Dead and Death Call raise the corpse's own creature, power in hit
-    /// points. They join the caster's side as a summoned stack (merging with an earlier one of the
-    /// same spell and creature); the bodies used are gone for good.
+    /// Raising (0x8058f0): power p is the spell's power (0x40ccd0; for Raise X already divided by
+    /// the raised creature's Experience). Raise Skeletons / Ghost / Vampires (vtable 0x990610) make
+    /// min(p, the dead, ceil(dead x their hit points / the raised one's)) (+0x50 = 0x8067b0, in hit
+    /// points); Animate Dead and Death Call (vtable 0x9904cc) raise the corpse's own creature,
+    /// min(p, dead x hit points) hit points of it (+0x50 = 0x8058a0). Either way the bodies used are
+    /// min(the dead, ceil(+0x4c / the dead one's hit points)) (0x805967-0x80599c, added to the
+    /// target's +0xb8 at 0x805d02), +0x4c being p x the raised one's hit points (0x806770) or p
+    /// (0x803b50). They join the caster's side as a summoned stack (merging with an earlier one of
+    /// the same spell and creature); the bodies used are gone for good.
     func raise(_ spell: Int, power p: Int, by u: Unit, from t: Unit) {
         let dead = deadCount(t)
         let hpDead = max(1, t.stats.hitPoints)
-        let made: Int, used: Int, cr: CreatureDef
+        let made: Int, pool: Int, cr: CreatureDef
         if spell == 2 || spell == 24 {
             guard let own = tables?.creature(t.keyword) else { return }
             cr = own
-            let amt = min(p, dead * hpDead)
-            made = (amt + hpDead - 1) / hpDead
-            used = made
+            made = (min(p, dead * hpDead) + hpDead - 1) / hpDead
+            pool = p
         } else {
             guard let r = tables?.creature(RuleTables.spells[spell].creature) else { return }
             cr = r
             let hpRaised = max(1, r.hitPoints)
             made = min(p, dead, (dead * hpDead + hpRaised - 1) / hpRaised)
-            used = min(dead, (made * hpRaised + hpDead - 1) / hpDead)
+            pool = p * hpRaised
         }
+        let used = min(dead, (pool + hpDead - 1) / hpDead)
         guard made > 0 else { return }
-        // animation.spell.Raise Skeletons plays on the bodies first (0x8058f0), whether the raised
-        // creatures make a new stack or join the one this spell raised before
+        // animation.spell.Raise Skeletons plays on the bodies first (0x575960 at 0x80595a), whether
+        // the raised creatures make a new stack or join the one this spell raised before
         events.append(.spellHit(unit: t.id, spell: spell, damage: 0, killed: 0, left: t.stats.count))
-        t.permanentlyLost += used
-        let corpse = !t.alive && deadCount(t) == 0 ? t : nil
-        if corpse != nil { events.append(.bodiesGone(unit: t.id)) }
-        summon(cr, count: made, spell: spell, by: u, at: t)
+        summon(cr, count: made, spell: spell, by: u, raisedFrom: (t, used))
     }
 
-    /// A summoned or raised stack of `creature` on the caster's side (0x87bdd0): a second cast adds
-    /// to the stack this spell brought before (0x577fc0); otherwise a new stack is placed next to
-    /// the caster (0x87bac0), a raised one in place of / next to its corpse. NOTE: 0x8058f0 hands
-    /// 0x87bac0 the caster ([spell+0x2c], 0x805afa) as the anchor too, so the exe would put a raised
-    /// stack by the caster unless the corpse lies there; the remake keeps it at the corpse on purpose.
-    /// Returns the stack, or nil when there is no room.
+    /// A summoned or raised stack of `creature` on the caster's side (0x87bdd0 / 0x8058f0): a second
+    /// cast adds to the stack this spell brought before (0x577fc0); otherwise a new stack is placed
+    /// by the caster (0x87bac0 anchored on [spell+0x2c], 0x805afa) -- a raised one too, wherever its
+    /// corpse lies. Raising (`raisedFrom`: the dead stack, the bodies used) uses the bodies up only
+    /// once the raised creatures have somewhere to go (no room: 0x805b04 leaves, nothing used); a
+    /// corpse with no bodies left fades (0x5f4030), unless the new stack stands on exactly its cells
+    /// with the same footprint (0x805b97-0x805c27): then it vanishes at once and the stack takes its
+    /// facing (0x805c37 / 0x5d57c0). Returns the stack, or nil when there is no room.
     @discardableResult
-    func summon(_ cr: CreatureDef, count: Int, spell: Int, by u: Unit, at corpse: Unit? = nil, phantomOf: Combatant? = nil, copyOf: Int? = nil) -> Unit? {
+    func summon(_ cr: CreatureDef, count: Int, spell: Int, by u: Unit, raisedFrom: (corpse: Unit, used: Int)? = nil, phantomOf: Combatant? = nil, copyOf: Int? = nil) -> Unit? {
+        // the bodies used (target +0xb8 at 0x805d02); true when the dead stack has none left
+        func useBodies() -> Bool {
+            guard let (c, used) = raisedFrom else { return false }
+            c.permanentlyLost += used
+            return !c.alive && deadCount(c) == 0
+        }
         if let old = units.first(where: { $0.alive && $0.summoned && $0.summonedBy == spell && $0.side == side(of: u) && $0.keyword == cr.keyword }) {
             old.stats.count += count
             old.initialCount += count
             events.append(.revived(unit: old.id, spell: spell, count: count, rose: false))
+            if useBodies(), let c = raisedFrom?.corpse { events.append(.bodiesGone(unit: c.id)) }
             return old
         }
         let model: (actor: String, size: Int) = creatureModel?(cr) ?? (cr.name, 2)
@@ -756,15 +766,16 @@ extension Battle {
         st.count = count; st.wounds = 0
         if phantomOf != nil { st.effects = [] ; st.cursed = false; st.weakened = false; st.aged = false; st.bound = false }
         st.effects.insert(spell)
-        let spot: (Int, Int)?
-        if let c = corpse, c.size == model.size, !overlaps(c.x, c.y, c.size, except: c.id) { spot = (c.x, c.y) }
-        else { spot = freeSpot(near: corpse ?? u, size: model.size) }
-        guard let (x, y) = spot else { return nil }
+        guard let (x, y) = freeSpot(near: u, size: model.size) else { return nil }
         let nu = Unit(id: (units.map { $0.id }.max() ?? 0) + 1, side: side(of: u), stats: st, keyword: cr.keyword, actor: model.actor, size: model.size,
                       move: cr.move, shots: cr.shots, x: x, y: y)
         nu.summoned = true; nu.summonedBy = spell; nu.acted = true
         nu.caster = Caster(creature: cr.keyword, spellPoints: cr.spellPoints, spellPower: cr.spellPower)
         units.append(nu)
+        if useBodies(), let c = raisedFrom?.corpse {
+            if c.x == x && c.y == y && c.size == nu.size { nu.facing = c.facing; events.append(.bodiesHidden(unit: c.id, by: nu.id)) }
+            else { events.append(.bodiesGone(unit: c.id)) }
+        }
         // a phantom slides off its original, a raised stack rises from the bodies, a summon fades in
         if let o = copyOf { events.append(.phantom(unit: nu.id, of: o)) }
         else if RuleTables.spells[spell].has("Bodies") { events.append(.revived(unit: nu.id, spell: spell, count: count, rose: true)) }

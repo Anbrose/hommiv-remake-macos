@@ -172,6 +172,9 @@ public final class Battle {
         case summon(unit: Int)
         /// The bodies of a dead stack are gone (raised from, eaten by Acid, sacrificed): its corpse fades.
         case bodiesGone(unit: Int)
+        /// The bodies of a dead stack all raised into stack `by`, standing on exactly its cells: the
+        /// corpse vanishes at once (alpha 0, 0x805c37) and `by` is at alpha 15 (0x805c5a), no fade in.
+        case bodiesHidden(unit: Int, by: Int)
         /// The castle gate struck (and broken).
         case gateHit(unit: Int, damage: Int, broken: Bool)
         /// The cell an area spell was aimed at (heroes4.exe keeps it at spell +0x38); right after its `.cast`.

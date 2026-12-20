@@ -321,14 +321,14 @@ extension GameState {
         for a in heroes + enemyHeroes { out += a.members.map(\.name) }
         for t in towns {
             for a in t.garrisonHeroes { out += a.members.map(\.name) }
-            out += t.prisoners.map(\.name)
+            out += t.prisoners.map(\.hero.name)
         }
         return out
     }
     /// A hero still held in a prison: a prison on the map not yet opened, or a town's prison.
     func isImprisoned(_ name: String) -> Bool {
         func same(_ s: String) -> Bool { s.caseInsensitiveCompare(name) == .orderedSame }
-        if towns.contains(where: { $0.prisoners.contains { same($0.name) } }) { return true }
+        if towns.contains(where: { $0.prisoners.contains { same($0.hero.name) } }) { return true }
         for o in map.objects where o.type == "prison" {
             guard let h = o.prisoner, same(h.name), o.level < scenes.count else { continue }
             if scenes[o.level].placed.contains(where: { $0.type == "prison" && $0.cellX == o.x && $0.cellY == o.y }) { return true }

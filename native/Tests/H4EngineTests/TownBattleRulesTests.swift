@@ -30,7 +30,7 @@ final class TownBattleRulesTests: XCTestCase {
         XCTAssertEqual(g.scripts.townEvents[i]!.map(\.enabled), [false, true, false])
         // the beaten garrison's hero: in the prison of the town the battle was for (the winner
         // has a hero), named to the player
-        XCTAssertTrue(g.towns[i].prisoners.contains { $0 === keeper })
+        XCTAssertTrue(g.towns[i].prisoners.contains { $0.hero === keeper })
         XCTAssertTrue(g.scripts.messages.contains { $0.contains(keeper.name) && $0.contains(g.towns[i].name) })
     }
 
@@ -58,7 +58,7 @@ final class TownBattleRulesTests: XCTestCase {
         g.acting(as: e2.owner) { g.aiUse(e2, p2) }
         XCTAssertNil(g.towns[k].owner)
         XCTAssertFalse(g.enemyHeroes.contains { $0 === e2 })
-        XCTAssertTrue(g.towns[k].prisoners.contains { $0 === e2 })
+        XCTAssertTrue(g.towns[k].prisoners.contains { $0.hero === e2 })
         XCTAssertGreaterThan(keeper.experience, xp)
         XCTAssertEqual(g.scripts.townEvents[k]!.map(\.enabled), [false])
     }
@@ -75,13 +75,13 @@ final class TownBattleRulesTests: XCTestCase {
         let h = Hero(actor: "hero.life_fighter_male", x: e.x, y: e.y); h.owner = human; h.name = "Victor"
         g.heroes.append(h)
         g.finishHeroBattle(hero: h, enemy: e, won: true, army: h.army, enemyArmy: [], value: 0)
-        XCTAssertTrue(g.towns[near].prisoners.contains { $0 === e })
+        XCTAssertTrue(g.towns[near].prisoners.contains { $0.hero === e })
         // a winner without a town takes none
         let e2 = Hero(actor: "", x: 0, y: 0); e2.owner = e.owner; e2.name = "Loser"
         g.place(enemy: e2)
         for t in g.towns.indices where g.towns[t].owner == human { g.towns[t].owned = false; g.towns[t].owner = nil }
         g.finishHeroBattle(hero: h, enemy: e2, won: true, army: h.army, enemyArmy: [], value: 0)
-        XCTAssertFalse(g.towns.contains { $0.prisoners.contains { $0 === e2 } })
+        XCTAssertFalse(g.towns.contains { $0.prisoners.contains { $0.hero === e2 } })
     }
 
     func testEscapeTownSkipsTheBattlesTownAndTooCloseOnes() throws {

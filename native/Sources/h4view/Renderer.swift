@@ -131,6 +131,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     var townDialog: TownDialog? = nil
     /// An open caravan dialog (CaravanDialogs.swift), and a ring being dragged in it.
     var caravanUI: CaravanUI? = nil
+    /// The town's prison window (PrisonDialog.swift).
+    var prison: PrisonView? = nil
     var caravanDrag: (row: Int, k: Int)? = nil
     var caravanDragAt: (Float, Float)? = nil
     var adventureDialog: AdventureDialog? = nil

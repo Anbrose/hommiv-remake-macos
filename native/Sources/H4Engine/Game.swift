@@ -548,8 +548,9 @@ public final class GameState {
         public var garrisonBackpack: [Int] = []
         /// Where each garrison stack and hero stands in the row's seven places (TownArmies).
         public var rowKeys: [String?] = []
-        /// Heroes held in the town's prison (town+0x158): caught camping outside when it fell.
-        public var prisoners: [Hero] = []
+        /// The town's prison (town+0x158): each held hero with the player it was taken from
+        /// (the 8-byte entry {hero, player} 0x89deb0 appends).
+        public var prisoners: [Prisoner] = []
         /// 0 no walls, 1 fort, 2 citadel, 3 castle (the siege layout).
         public var castleLevel: Int { buildings.contains("castle") ? 3 : buildings.contains("citadel") ? 2 : buildings.contains("fort") ? 1 : 0 }
     }
@@ -1391,6 +1392,7 @@ public final class GameState {
                 if lost, !towns[i].owned { log.append(text("town_lost_town.misc", "The enemy has taken the town of %town_name.").replacingOccurrences(of: "%town_name", with: towns[i].name)) }
                 caravansAtCapture(town: i, newOwner: actingColour)
                 runTownEvent(i, slot: 1, previousOwner: previous, hero: hero)   // "captured"
+                freePrisonersAtCapture(i)
                 checkScenario()
             } else {
                 runTownEvent(i, slot: 3, hero: hero)                            // "visited"

@@ -134,7 +134,7 @@ final class CaravanTests: XCTestCase {
         g.towns[b].owner = me; g.towns[b].owned = true
         g.caravansAtCapture(town: b, newOwner: me)
         XCTAssertEqual(g.caravans.count, 1)                        // the one on the road is untouched
-        XCTAssertTrue(g.towns[b].prisoners.first === h)
+        XCTAssertTrue(g.towns[b].prisoners.first?.hero === h)
         XCTAssertEqual(g.scripts.messages.count, 2)
         XCTAssertTrue(g.scripts.messages[0].contains("Ash"))        // killed_both_victor names the hero
         XCTAssertTrue(g.scripts.messages[1].contains("in 2 days"))  // incoming_warning_singular_future

@@ -216,6 +216,7 @@ extension GameState {
         log.append(text("town_lost_town.misc", "The enemy has taken the town of %town_name.").replacingOccurrences(of: "%town_name", with: towns[i].name))
         refreshMovement(e)
         runTownEvent(i, slot: 1, previousOwner: previous, hero: e)   // "captured" (0x896830)
+        freePrisonersAtCapture(i)
         afterHeroBattle()
     }
 
@@ -254,6 +255,7 @@ extension GameState {
             caravansAtCapture(town: i, newOwner: h.owner)
             if lost { log.append(text("town_lost_town.misc", "The enemy has taken the town of %town_name.").replacingOccurrences(of: "%town_name", with: towns[i].name)) }
             runTownEvent(i, slot: 1, previousOwner: owner, hero: h)
+            freePrisonersAtCapture(i)
         } else {
             if let o = owner { recordBattleWin(colour: o, winnerValue: armyValue(kept), loserValue: attackerValue) }
             g.army = kept; towns[i].garrison = kept
@@ -275,7 +277,7 @@ extension GameState {
     /// takes none (the heroes are lost with their army). The heroes held are named to a human
     /// winner or loser: "combat_results_prisoner.misc" (0x7fbe40).
     func takePrisoners(_ captives: [Hero], loser: Int?, winner: Int?, winnerHasHeroes: Bool, siegeTown: Int?, at p: (x: Int, y: Int)) {
-        guard loser != nil, !captives.isEmpty else { return }
+        guard let loser = loser, !captives.isEmpty else { return }
         var held: Int? = nil
         if let s = siegeTown, towns.indices.contains(s), winnerHasHeroes || townOwner(towns[s]) == winner { held = s }   // (the neutrals' too: -1 == -1)
         else if let w = winner {
@@ -288,7 +290,7 @@ extension GameState {
         }
         guard let t = held else { return }
         for c in captives { c.companions = []; c.army = []; c.path = []; c.plan = []; c.target = nil }
-        towns[t].prisoners += captives
+        towns[t].prisoners += captives.map { Prisoner(hero: $0, player: loser) }   // {hero, the beaten player} (0x7fe0d0)
         if winner == map.humanColour || loser == map.humanColour {
             scripts.messages.append(GameState.substitute(text("combat_results_prisoner.misc", "The following heroes are held in the %town prison: %heroes."),
                                                          ["%town": towns[t].name, "%heroes": captives.map(\.name).joined(separator: ", ")]))

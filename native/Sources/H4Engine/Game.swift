@@ -442,9 +442,13 @@ public final class GameState {
     public var pendingSiege: (hero: Hero, town: Int)?
     /// A battle with an enemy hero army waiting for the combat screen.
     public var pendingHeroBattle: (hero: Hero, enemy: Hero)?
-    /// A computer army's attack on one of the player's towns being fought (EnemyHeroes.swift):
-    /// `defender` is the garrison gathered into an army for the battle (pendingHeroBattle's hero).
-    public var townDefence: (defender: Hero, town: Int)?
+    /// A computer army's attack on one of the player's towns (TownBattles.swift): waiting for the
+    /// combat screen, and being fought (until finishTownDefence).
+    public var pendingTownDefence: TownDefence?
+    public var townDefence: TownDefence?
+    /// A town's garrison gathered into one army for a battle (gatherGarrison): the town, the
+    /// army's leader and what the leader had of its own before.
+    var gatheredGarrison: (town: Int, lead: Hero, companions: [Hero], army: [Hero.Stack])?
     /// The "Spoils of War" dialog after a won battle (Booty.swift): open while non-nil.
     public var booty: Booty?
     /// Two of the player's armies met (the trade): the army screen of the two waits for the UI.
@@ -538,6 +542,10 @@ public final class GameState {
         public var garrison: [Hero.Stack] = []
         /// Heroes stationed in the town (they take garrison slots and defend it).
         public var garrisonHeroes: [Hero] = []
+        /// What the garrison's creature stacks carry (t_stack_with_backpack: the spoils a heroless
+        /// garrison wins, 0x7fb560's first creature stack with a backpack), kept together as a
+        /// heroless army's backpack stands in for its stacks' (Booty.swift).
+        public var garrisonBackpack: [Int] = []
         /// Where each garrison stack and hero stands in the row's seven places (TownArmies).
         public var rowKeys: [String?] = []
         /// Heroes held in the town's prison (town+0x158): caught camping outside when it fell.
@@ -1160,7 +1168,6 @@ public final class GameState {
     /// Where a hero retreats to: the player's nearest town (none: the hero cannot retreat,
     /// "no_town_after_retreat.combat").
     public func retreatTown(for hero: Hero) -> Int? {
-        if let td = townDefence, td.defender === hero { return nil }   // a town's garrison has nowhere to go
         return towns.indices.filter { towns[$0].owned }.min { a, b in
             let da = (towns[a].x - hero.x) * (towns[a].x - hero.x) + (towns[a].y - hero.y) * (towns[a].y - hero.y)
             let db = (towns[b].x - hero.x) * (towns[b].x - hero.x) + (towns[b].y - hero.y) * (towns[b].y - hero.y)
@@ -1357,16 +1364,20 @@ public final class GameState {
         if visitObject(hero: hero, p) { return }
         if let i = monster(for: p) { armyReached(hero, monster: i); fight(hero: hero, monsterAt: i, p); return }
         if let i = town(for: p) {
-            if !towns[i].owned, !towns[i].garrison.isEmpty {   // a garrison defends it: a siege (0x896480)
+            // another side's town (0x896480): its garrison -- heroes or creatures (0x63fcb0) --
+            // defends it in a siege; an empty one is taken (0x896830)
+            let foreign = townOwner(towns[i]) != actingColour
+            if foreign, townGarrisoned(i) {
                 runTownEvent(i, slot: 0, hero: hero)                            // "attacked"
                 pendingSiege = (hero, i)
                 hero.target = nil
                 return
             }
-            if !towns[i].owned {
-                let previous = towns[i].owner
+            if foreign {
+                let previous = towns[i].owner, lost = towns[i].owned
                 towns[i].owner = actingColour; towns[i].owned = actingColour == map.humanColour
                 if towns[i].owned { log.append("\(towns[i].name) is yours") }
+                if lost, !towns[i].owned { log.append(text("town_lost_town.misc", "The enemy has taken the town of %town_name.").replacingOccurrences(of: "%town_name", with: towns[i].name)) }
                 caravansAtCapture(town: i, newOwner: actingColour)
                 runTownEvent(i, slot: 1, previousOwner: previous, hero: hero)   // "captured"
                 checkScenario()

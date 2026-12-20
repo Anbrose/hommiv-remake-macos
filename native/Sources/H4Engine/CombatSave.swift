@@ -5,12 +5,14 @@ import Foundation
 /// front of the human with the result going to the map as for any battle.
 extension SaveGame {
     public struct SavedCombat: Codable {
-        public enum Kind: String, Codable { case monster, hero, siege }
+        public enum Kind: String, Codable { case monster, hero, siege, townDefence }
         public var kind: Kind
-        /// The human's army (GameState.heroes index).
+        /// The human's army (GameState.heroes index; -1 for a town's defence, whose army is the
+        /// town's garrison).
         public var hero: Int
         /// The enemy hero's army (enemyHeroes index), the monster fought (monsters index) and its
-        /// map object, the town besieged (towns index).
+        /// map object, the town besieged (towns index). A town's defence: the town and the
+        /// computer's army attacking it (enemyHeroes index).
         public var enemy: Int? = nil
         public var monster: Int? = nil
         public var placed: PlacedRef? = nil
@@ -38,7 +40,12 @@ extension GameState {
     /// The battle's context for a save, or nil where the exe's context cannot save (a map script's
     /// battle, t_combat_context_script: "save_not_supported.misc").
     public func savedCombat(hero: Hero, enemy: Hero?, monster: Int?, placed: MapScene.Placed?, town: Int?, battle: Battle) -> SaveGame.SavedCombat? {
-        guard battle.canSnapshot, battle.finished == nil, let h = heroes.firstIndex(where: { $0 === hero }) else { return nil }
+        guard battle.canSnapshot, battle.finished == nil else { return nil }
+        if let d = townDefence, d.garrison === hero {   // the player's town defended: its garrison fights
+            guard let k = enemyHeroes.firstIndex(where: { $0 === d.attacker }) else { return nil }
+            return SaveGame.SavedCombat(kind: .townDefence, hero: -1, enemy: k, town: d.town, battle: battle.snapshot())
+        }
+        guard let h = heroes.firstIndex(where: { $0 === hero }) else { return nil }
         let snap = battle.snapshot()
         if let t = town { return SaveGame.SavedCombat(kind: .siege, hero: h, town: t, battle: snap) }
         if let e = enemy {
@@ -52,9 +59,16 @@ extension GameState {
     /// A loaded combat save: the battle waits for the combat screen as when it was first fought
     /// (pendingBattle / pendingSiege / pendingHeroBattle), with the snapshot to lay over it.
     func resumeBattle(_ c: SaveGame.SavedCombat) {
-        guard c.hero < heroes.count else { return }
+        if c.kind == .townDefence {   // the same attack on the same garrison (TownBattles.swift)
+            guard let t = c.town, t < towns.count, let e = c.enemy, e < enemyHeroes.count else { return }
+            defendTown(t, against: enemyHeroes[e])
+            resumeCombat = c
+            return
+        }
+        guard c.hero >= 0, c.hero < heroes.count else { return }
         let h = heroes[c.hero]
         switch c.kind {
+        case .townDefence: return
         case .siege:
             guard let t = c.town, t < towns.count else { return }
             pendingSiege = (h, t)

@@ -120,6 +120,8 @@ public struct SaveGame: Codable {
         public var guildSpells: [[Int]]? = nil
         public var garrison: [Stack]? = nil
         public var garrisonHeroes: [HeroState]? = nil
+        /// Town.garrisonBackpack (absent: empty).
+        public var garrisonBackpack: [Int]? = nil
         public var growthRemainder: [String: Int]? = nil
         public var prisoners: [HeroState]? = nil
     }
@@ -167,7 +169,8 @@ extension GameState {
             let g: [SaveGame.Stack] = t.garrison.map { SaveGame.Stack($0) }
             townStates.append(SaveGame.TownState(x: t.x, y: t.y, name: t.name, owned: t.owned, owner: t.owner, buildings: Array(t.buildings).sorted(),
                                                  available: t.available, builtToday: t.builtToday, guildSpells: t.guildSpells, garrison: g,
-                                                 garrisonHeroes: t.garrisonHeroes.map { SaveGame.state(of: $0) }, growthRemainder: t.growthRemainder,
+                                                 garrisonHeroes: t.garrisonHeroes.map { garrisonState($0) }, garrisonBackpack: savedGarrisonBackpack(t),
+                                                 growthRemainder: t.growthRemainder,
                                                   prisoners: t.prisoners.isEmpty ? nil : t.prisoners.map { SaveGame.state(of: $0) }))
         }
         let mineFlags: [SaveGame.CellFlag] = mines.map { SaveGame.CellFlag(x: $0.x, y: $0.y, on: $0.owned) }
@@ -244,6 +247,7 @@ extension GameState {
             if let gs = t.guildSpells { towns[i].guildSpells = gs }
             if let g = t.garrison { towns[i].garrison = g.map { $0.stack } }
             towns[i].garrisonHeroes = (t.garrisonHeroes ?? []).map { SaveGame.hero(from: $0, tables: tables) }
+            towns[i].garrisonBackpack = t.garrisonBackpack ?? []
             towns[i].growthRemainder = t.growthRemainder ?? [:]
             towns[i].prisoners = (t.prisoners ?? []).map { SaveGame.hero(from: $0, tables: tables) }
         }

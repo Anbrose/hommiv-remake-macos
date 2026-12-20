@@ -66,7 +66,7 @@ extension GameState {
                 } } + [{ [unowned self] in
                     var leaving: [Hero] = []
                     playing(colour) { leaving = aiGarrisonDepartures(colour, heroCount: heroCount) }
-                    t.next(leaving.map { h in { [unowned self] in if pendingHeroBattle == nil { aiMove(h, colour: colour) {} } } })
+                    t.next(leaving.map { h in { [unowned self] in if !heroBattleWaiting { aiMove(h, colour: colour) {} } } })
                 }, { [unowned self] in
                     playing(colour) {
                         aiDefendTowns(colour)                        // 0x47c5e0
@@ -100,7 +100,7 @@ extension GameState {
         var cells: [(x: Int, y: Int)] = []
         var gateAhead: (key: String, cell: (Int, Int))? = nil   // a garrison the walk stopped before (the walk list's type-4 stop)
         playing(colour, on: z) {
-            guard h.movement >= 1, iteration < 6, pendingHeroBattle == nil, armyCharge == nil, onMap(h), let g = aiTarget(h) else { return }
+            guard h.movement >= 1, iteration < 6, !heroBattleWaiting, armyCharge == nil, onMap(h), let g = aiTarget(h) else { return }
             goal = g
             // walk: the cells before the goal (the goal itself is the object, the army or the town gate),
             // as far as the movement and the armies in the way let it (the walk list, checked again
@@ -126,7 +126,7 @@ extension GameState {
             h.movement -= cost; h.x = c.x; h.y = c.y; moved = true
             markEluded(h)   // 0x546300 after each step, the computer's armies too
             aiStepped(h)
-            return pendingHeroBattle == nil && (h.x, h.y) == (c.x, c.y)   // a fight, or the event moved it
+            return !heroBattleWaiting && (h.x, h.y) == (c.x, c.y)   // a fight, or the event moved it
         }, finish: { [unowned self] in
             var again = false
             playing(colour, on: z) {
@@ -140,9 +140,9 @@ extension GameState {
                 } else { again = moved }
                 // the move is over (0x546d50 -> 0x4f81e0, a computer's army too): an army of the
                 // player's whose zone holds its cell falls on it
-                if colour != nil, pendingHeroBattle == nil, armyCharge == nil, onMap(h) { guardAttack(h) }
+                if colour != nil, !heroBattleWaiting, armyCharge == nil, onMap(h) { guardAttack(h) }
             }
-            if armyCharge != nil || pendingHeroBattle != nil { again = false }
+            if armyCharge != nil || heroBattleWaiting { again = false }
             if again { aiMove(h, colour: colour, step: iteration + 1, level: z, then: done) } else { t.next([done]) }
         })
     }
@@ -268,27 +268,11 @@ extension GameState {
     /// chests, the first choice), its fights quickly resolved.
     func aiUse(_ h: Hero, _ p: MapScene.Placed) {
         let msgs = scripts.messages.count, fl = floaters.count, snd = sounds.count, lg = log.count
-        if let i = town(for: p), towns[i].owned, !heroes.contains(where: { $0 === h }),
-           !towns[i].garrison.isEmpty || !towns[i].garrisonHeroes.isEmpty {
-            // one of the player's garrisoned towns: never resolved out of his sight -- the battle
-            // waits for him, his garrison defending (EnemyHeroes.swift, defendTown)
-            defendTown(i, against: h)
-            return
-        }
-        if let i = town(for: p), !towns[i].garrison.isEmpty, towns[i].owner != h.owner {
-            // a garrisoned town: the siege resolved at once
-            let t = tables
-            let defenders = towns[i].garrison.compactMap { s in t?.creature(s.creature).map { Combatant(creature: $0, count: s.count) } }
-            let r = QuickCombat.fight(attackers: combatants(of: h), defenders: defenders, seed: day * 31 + i)
-            h.army = quickSurvivors(of: h, r.attackers)
-            towns[i].garrison = r.defenders.filter { $0.alive }.map { s in Hero.Stack(creature: t?.creatures.first { $0.name == s.name }?.keyword ?? s.name, count: s.count) }
-            let human = heroes.contains { $0 === h }   // Auto Play: one of the human's armies
-            if r.attackerWon {
-                let lost = towns[i].owned
-                towns[i].owner = h.owner; towns[i].owned = human; towns[i].garrison = []
-                caravansAtCapture(town: i, newOwner: h.owner)
-                if lost { log.append(text("town_lost_town.misc", "The enemy has taken the town of %town_name.").replacingOccurrences(of: "%town_name", with: towns[i].name)) }
-            } else if human { heroes.removeAll { $0 === h } } else { removeEnemy(h) }
+        // a town of another side (0x896480): an empty one is taken (interact, 0x896830); one the
+        // player holds opens the battle with him defending; any other is fought out at once
+        if let i = town(for: p), townOwner(towns[i]) != h.owner, townGarrisoned(i) {
+            if towns[i].owned, !heroes.contains(where: { $0 === h }) { defendTown(i, against: h) }
+            else { quickTownBattle(i, attacker: h) }
             return
         }
         interact(hero: h, p)

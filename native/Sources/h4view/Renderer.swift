@@ -1403,7 +1403,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         if let g = game, let t = g.enteredTown { townOpen = t; g.enteredTown = nil }
         // an army reaching an army is drawn once in its attack pose before the battle (0x522560's
         // flip, re/adventure_walk_spec.md §6): the battle starts on the next frame
-        let battleWaiting = game.map { $0.pendingBattle != nil || $0.pendingHeroBattle != nil } ?? false
+        let battleWaiting = game.map { $0.pendingBattle != nil || $0.pendingHeroBattle != nil || $0.pendingTownDefence != nil } ?? false
         let battleShown = battleWaiting && battlePoseShown
         battlePoseShown = battleWaiting && !battleShown
         if battleShown, let g = game, let cs = combat, let pb = g.pendingBattle, cs.battle == nil {
@@ -1418,6 +1418,12 @@ final class Renderer: NSObject, MTKViewDelegate {
             cs.pendingResume = g.resumeCombat; g.resumeCombat = nil   // a loaded combat save
             cs.startSiege(game: g, hero: ps.hero, town: ps.town, terrain: tw.terrain)
             g.pendingSiege = nil
+        }
+        if battleShown, let g = game, let cs = combat, let d = g.pendingTownDefence, cs.battle == nil {
+            // a computer army attacks one of the player's towns: he defends it (TownBattles.swift)
+            cs.pendingResume = g.resumeCombat; g.resumeCombat = nil   // a loaded combat save
+            cs.startTownDefence(game: g, d, terrain: g.towns[d.town].terrain)
+            g.pendingTownDefence = nil
         }
         if battleShown, let g = game, let cs = combat, let pb = g.pendingHeroBattle, cs.battle == nil {
             let cell = g.map.cells[g.level][pb.enemy.x * g.map.size + pb.enemy.y]

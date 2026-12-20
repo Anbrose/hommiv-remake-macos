@@ -88,7 +88,7 @@ extension Renderer {
     func combatOrdersOpen() -> Bool {
         guard let cs = combat, let b = cs.battle, let cur = b.current else { return false }
         return cs.info == nil && prompt == nil && spellBook == nil && optionsOpen == nil && combatOptions == nil && !combatQuitOpen && saveDialog == nil && casting == nil && !cs.showResults
-            && cs.awaitingOrders && !cs.busy && cs.result == nil && !cs.autoCombat && b.commander(of: cur) == 0
+            && cs.awaitingOrders && !cs.busy && cs.result == nil && !cs.autoCombat && b.commander(of: cur) == b.localSide
     }
     /// Is the battlefield taking the player's orders at this frame canvas point (not a panel button)?
     func combatTouchAims(x: Float, y: Float) -> Bool {
@@ -365,7 +365,7 @@ extension Renderer {
         let x = r.x + 14, w = r.w - 28
         var y = r.y + 14
         // the stack to act
-        let own = b.commander(of: cur) == 0
+        let own = b.commander(of: cur) == b.localSide
         if let pic = unitPortrait(cur, size: 52) { out.append(image(pic, key: "icon|\(pic.name)", x, y)) }
         let (t1, h1) = sideText(own ? unitName(cur) : "Enemy turn", size: 20, colour: gold, x: x + 62, y: y + 4, width: w - 62)
         out += t1

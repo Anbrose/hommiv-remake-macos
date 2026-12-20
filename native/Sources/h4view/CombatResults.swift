@@ -12,13 +12,14 @@ extension Renderer {
     var resultsOrigin: (Int, Int) { ((AdventureUI.width - 798) / 2, (AdventureUI.height - 599) / 2) }
 
     /// The result code's parts (+0xfc): kind 0 fight, 1 retreat, 2 surrender, 3 gate, 8 everyone died;
-    /// the side the dialog shows as the winner (the local player is side 0): codes 0...3 side 1, else
-    /// side 0, so "everyone died" puts the attacker in the winner's place (0x6aa640).
+    /// the side the dialog shows as the winner: codes 0...3 side 1, else side 0, so "everyone died"
+    /// puts the attacker in the winner's place (0x6aa640). Retreat and surrender are the local
+    /// player's (codes 1 / 2 on side 0, 5 / 6 on side 1).
     func combatOutcome(_ cs: CombatScreen, _ b: Battle) -> (kind: Int, winner: Int) {
         let alive = { (side: Int) in b.units.contains { $0.side == side && $0.alive && !$0.summoned } }
         if !alive(0) && !alive(1) { return (8, 0) }
-        if cs.surrendered { return (2, 1) }
-        if b.retreated { return (1, 1) }
+        if cs.surrendered { return (2, 1 - b.localSide) }
+        if b.retreated { return (1, 1 - b.localSide) }
         return (0, (b.finished ?? false) ? 0 : 1)
     }
     /// The outcome sentence and the movie (switch 0x6aca74, table 0xa68868).
@@ -44,8 +45,9 @@ extension Renderer {
         case (_, true): line = text("player_won_battle.combat", "You have vanquished your foe!"); movie = ("win_battle_intro", "win_battle_loop")
         default: line = text("player_loses_battle.combat", "Sadly, you have succumbed to a stronger foe and lost the battle!"); movie = ("lose_battle_intro", "lose_battle_loop")
         }
-        // a town battle: capturing the town if the attacker won, else its defence
-        if cs.siegeTown != nil { movie = (b.finished ?? false) ? ("capture_town_intro", "capture_town_loop") : ("defend_town_intro", "defend_town_loop") }
+        // a town battle (+0x104): capturing the town if the attacker won (codes 4...7), else its
+        // defence, whichever side the player is on (0x6ac66d)
+        if cs.siegeTown != nil || cs.defendedTown != nil { movie = (b.finished ?? false) ? ("capture_town_intro", "capture_town_loop") : ("defend_town_intro", "defend_town_loop") }
         return (line, movie.0, movie.1)
     }
 
@@ -53,7 +55,7 @@ extension Renderer {
         guard let cs = combat, let b = cs.battle, let d = ui?.dialog("Combat_results"), cs.result != nil else { return [] }
         let (ox, oy) = resultsOrigin
         let (kind, winner) = combatOutcome(cs, b)
-        let won = winner == 0 && kind != 8
+        let won = winner == b.localSide && kind != 8   // (0x6ac14a)
         let halo: RGB = (200, 200, 200)
         var out: [Quad] = []
         if let bg = layer(d, "Background") { out.append(image(bg, key: "dlg|results|Background", ox + bg.x, oy + bg.y)) }
@@ -133,11 +135,14 @@ extension Renderer {
     /// (the precomputed reason, +0x74), Shackles of War, only heroes can retreat.
     func askRetreat() {
         guard let cs = combat, let b = cs.battle, let g = game else { return }
+        if cs.defendedTown != nil {   // a town's defenders never retreat (the context's town +0xc4, 0x7e67ce: reason 3)
+            prompt = (text("no_retreat_from_town.combat", "Your town has been surrounded by the enemy, leaving you no path for retreat."), false, nil); return
+        }
         guard let h = cs.hero, let town = g.retreatTown(for: h) else {
             prompt = (text("no_town_after_retreat.combat", "You must have a town to retreat."), false, nil); return
         }
         if let s = shacklesNotice(cs, b, g) { prompt = (s, false, nil); return }
-        guard b.units.contains(where: { $0.side == 0 && $0.stats.isHero && $0.alive }) else {
+        guard b.units.contains(where: { $0.side == b.localSide && $0.stats.isHero && $0.alive }) else {
             prompt = (text("no_heroes.misc", "Only heroes can retreat from combat.  To keep creatures, you must surrender instead."), false, nil); return
         }
         cs.retreatTown = town
@@ -155,12 +160,15 @@ extension Renderer {
         guard let e = cs.enemy, let h = cs.hero else {
             prompt = (text("no_surrender_to_neutral.misc", "The enemy shows no interest in allowing you to surrender."), false, nil); return
         }
-        guard let town = g.retreatTown(for: h) else {
-            prompt = (text("no_town_after_surrender.combat", "You do not have a town to return to, so you cannot surrender."), false, nil); return
+        let defending = cs.defendedTown != nil
+        guard let town = defending ? g.defenceSurrenderTown() : g.retreatTown(for: h) else {
+            // a town's defenders whose only town is the one under attack: too close (0x7e6d96)
+            prompt = defending ? (text("town_too_close.combat", "The only town you own is too close to this battle to permit a safe retreat."), false, nil)
+                : (text("no_town_after_surrender.combat", "You do not have a town to return to, so you cannot surrender."), false, nil); return
         }
         if let s = shacklesNotice(cs, b, g) { prompt = (s, false, nil); return }
-        let heroes = b.units.filter { $0.side == 0 && $0.stats.isHero && !$0.summoned }.compactMap { cs.heroFor($0) }
-        let cost = b.surrenderCost(side: 0, heroes: heroes) { g.tables?.creature($0)?.gold ?? 0 }
+        let heroes = b.units.filter { $0.side == b.localSide && $0.stats.isHero && !$0.summoned }.compactMap { cs.heroFor($0) }
+        let cost = b.surrenderCost(side: b.localSide, heroes: heroes) { g.tables?.creature($0)?.gold ?? 0 }
         guard g.resources["Gold", default: 0] >= cost else {
             prompt = (text("insufficient_gold.combat", "You don't have enough gold to surrender."), false, nil); return
         }
@@ -184,12 +192,25 @@ extension Renderer {
     /// Leave the combat screen and apply the result to the map.
     func closeCombat() {
         defer { combat?.releaseBattleSprites() }
+        if let cs = combat, let b = cs.battle, let g = game, let h = cs.hero, let e = cs.enemy, cs.defendedTown != nil {   // the player's town defended
+            let won = b.localWon ?? false
+            keepHeroState(h, b, side: 1)
+            keepHeroState(e, b, side: 0)
+            let loser = won ? 0 : 1
+            let value = b.units.filter { $0.side == loser && !$0.stats.isHero }.reduce(0) { $0 + ($1.initialCount - $1.stats.count) * $1.stats.experience }
+            g.finishTownDefence(won: won, garrison: b.survivingStacks(1), attackerArmy: b.survivingStacks(0), value: value,
+                                surrenderedTo: cs.surrendered ? cs.retreatTown : nil)
+            cs.battle = nil; cs.enemy = nil; cs.defendedTown = nil
+            return
+        }
         if let cs = combat, let b = cs.battle, let g = game, let h = cs.hero, let town = cs.siegeTown {   // a siege
             let won = b.finished ?? false
             keepHeroState(h, b, side: 0)
+            if let gl = cs.garrison { keepHeroState(gl, b, side: 1) }
             func survivors(_ side: Int) -> [Hero.Stack] { b.survivingStacks(side) }
-            g.finishSiege(hero: h, town: town, won: won, army: survivors(0), garrison: survivors(1), value: b.experience)
-            cs.battle = nil; cs.siegeTown = nil
+            g.finishSiege(hero: h, town: town, won: won, army: survivors(0), garrison: survivors(1), value: b.experience,
+                          retreatedTo: b.retreated ? cs.retreatTown : nil)
+            cs.battle = nil; cs.siegeTown = nil; cs.garrison = nil
             return
         }
         if let cs = combat, let b = cs.battle, let g = game, let h = cs.hero, let e = cs.enemy {   // an enemy hero's army

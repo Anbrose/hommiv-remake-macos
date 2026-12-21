@@ -65,4 +65,46 @@ final class ArmyPatrolTests: XCTestCase {
         XCTAssertEqual(medusas.patrol.map { [$0.type, $0.radius] }, [1, 3])
         XCTAssertEqual(Hero.Patrol(placed: medusas), Hero.Patrol(type: 1, radius: 3, home: (86, 107)))
     }
+
+    /// A save made before the patrols were kept (no `patrols`, no HeroState.patrol), taken after
+    /// teal's Medusas walked off their post: loading it gives them their guard post back.
+    func testOldSaveGetsThePlacedGuardBack() throws {
+        let data = URL(fileURLWithPath: NSHomeDirectory() + "/Games/HoMM4/prefix/drive_c/Games/HoMM4/Data")
+        guard FileManager.default.fileExists(atPath: data.path) else { throw XCTSkip("game data not installed") }
+        let archive = try H4Archive(url: data.appendingPathComponent("heroes4.h4r"))
+        let tables = try RuleTables(archive: H4Archive(url: data.appendingPathComponent("text.h4r")))
+        let names = Set(archive.names(prefix: "adv_object.").map { String($0.dropFirst("adv_object.".count).dropLast(4)) })
+        let map = try MapFile(data: CampaignFile.load(2, from: archive).scenario(0), objectNames: names)
+        let masks = try TransitionMasks(data: archive.payload("transition.Transitions.h4d"))
+        func fresh() throws -> GameState {
+            let g = GameState(map: map, level: 0, scenes: [try MapScene(map: map, level: 0, archive: archive, masks: masks)])
+            g.tables = tables
+            // the map's armies without a hero, as the session places them (main.swift)
+            for o in map.objects where o.type == "hero_army" && o.heroes.isEmpty && o.level == 0 && o.owner != map.humanColour {
+                let stacks = (o.army ?? []).compactMap { $0 }.map { Hero.Stack(creature: RuleTables.creatureIds[$0.creature], count: $0.count) }
+                guard !stacks.isEmpty else { continue }
+                let e = g.mapHeroless(stacks, x: o.x, y: o.y, z: 0, owner: o.owner ?? 1, boat: nil)
+                e.patrol = Hero.Patrol(placed: o)
+                g.place(enemy: e)
+            }
+            return g
+        }
+        let g = try fresh()
+        let medusas = try XCTUnwrap(g.enemyHeroes.first { $0.owner == 5 && $0.home == (86, 107) })
+        XCTAssertEqual(medusas.patrol, Hero.Patrol(type: 1, radius: 3, home: (86, 107)))
+        medusas.x = 70; medusas.y = 90   // it walked off before the fix
+        var old = g.snapshot(mapPath: "campaign:2:0")
+        old.patrols = nil
+        old.enemyHeroes = old.enemyHeroes?.map { var st = $0; st.patrol = nil; return st }
+        let encoded = try JSONEncoder().encode(old)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("patrol"))
+        let loaded = try fresh()
+        loaded.restore(try JSONDecoder().decode(SaveGame.self, from: encoded))
+        let back = try XCTUnwrap(loaded.enemyHeroes.first { $0.owner == 5 && $0.x == 70 && $0.y == 90 })
+        XCTAssertEqual(back.patrol, Hero.Patrol(type: 1, radius: 3, home: (86, 107)))
+        // a save that keeps the patrols is taken as it is
+        let kept = try fresh()
+        kept.restore(g.snapshot(mapPath: "campaign:2:0"))
+        XCTAssertEqual(kept.enemyHeroes.first { $0.owner == 5 && $0.x == 70 }?.patrol?.type, 1)
+    }
 }

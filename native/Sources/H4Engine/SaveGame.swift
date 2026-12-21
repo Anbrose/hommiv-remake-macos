@@ -31,6 +31,9 @@ public struct SaveGame: Codable {
     public var level: Int? = nil
     public var objectStates: [String: ObjectState]? = nil
     public var enemyHeroes: [HeroState]? = nil
+    /// Set by saves that store the armies' patrols (HeroState.patrol); absent, the placed armies'
+    /// patrols are taken again from the map (GameState.backfillPatrols).
+    public var patrols: Bool? = nil
     public var aiResources: [Int: [String: Int]]? = nil
     /// The human's keys (older saves); `playerKeys` has every player's.
     public var keys: [String]? = nil
@@ -219,6 +222,7 @@ extension GameState {
         }
         s.nextCaravanId = nextCaravanId
         s.cheated = cheated ? true : nil
+        s.patrols = true
         return s
     }
 
@@ -336,7 +340,35 @@ extension GameState {
         if let mo = s.mineOwners { for (i, o) in mo.enumerated() where i < mines.count { mines[i].owner = o } }
         if let mg = s.mineGuards { for (i, g) in mg.enumerated() where i < mines.count { mines[i].guards = g.map { Hero.Stack(creature: $0.creature, count: $0.count) } } }
         else { for i in mines.indices { mines[i].guards = [] } }
+        if s.patrols == nil { backfillPatrols() }
         if let c = s.combat { resumeBattle(c) }
+    }
+
+    /// A save made before the armies kept their patrols: each army the map places gets its
+    /// record's patrol back when exactly one army of the save is it -- the same owner and level,
+    /// and for a hero's army its lead hero's name, for an army without a hero one that is still
+    /// homed on (or standing on) its start cell; several such: the one whose creatures all come
+    /// from the record. Still ambiguous, or none: left without (no limit), as nothing in the
+    /// save tells them apart. Armies formed later (from towns, splits) start free in the
+    /// original too (t_army ctor 0x51fa90 -> 0x63f3c0: type 0, radius 255).
+    func backfillPatrols() {
+        let names = RuleTables.creatureIds
+        for o in map.objects where o.type == "hero_army" {
+            guard let p = Hero.Patrol(placed: o), p.type != 0 || p.radius != 255 else { continue }
+            let owner = o.owner ?? -1
+            let pool = (owner == map.humanColour ? heroes : enemyHeroes).filter { $0.owner == owner && $0.z == o.level && $0.patrol == nil }
+            var found: [Hero]
+            if let lead = o.heroes.first?.name, !lead.isEmpty {
+                found = pool.filter { !$0.heroless && $0.name == lead }
+            } else if o.heroes.isEmpty {
+                found = pool.filter { $0.heroless && ($0.home == (o.x, o.y) || ($0.x, $0.y) == (o.x, o.y)) }
+                if found.count > 1 {
+                    let placed = Set((o.army ?? []).compactMap { $0 }.compactMap { $0.creature < names.count ? names[$0.creature] : nil })
+                    found = found.filter { Set($0.army.map(\.creature)).isSubset(of: placed) }
+                }
+            } else { found = [] }   // a hero the map leaves unnamed: no way to know which it became
+            if found.count == 1 { found[0].patrol = p }
+        }
     }
 }
 

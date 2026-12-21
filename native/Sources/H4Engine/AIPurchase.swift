@@ -226,9 +226,11 @@ extension GameState {
     /// May the computer field another army (0x484ad0)? Fewer than 8, and fewer than 2 / 3 / 4 on
     /// small / medium / larger maps.
     func aiCanAddArmy(_ colour: Int) -> Bool {
-        let n = enemyHeroes.filter { $0.owner == colour }.count
+        let all = enemyHeroes.filter { $0.owner == colour }
+        // 0x484ad0: the cap by map size counts the armies that are not guards (t_army +0xb4 != 1)
+        let n = all.filter { $0.patrol?.type != 1 }.count
         let cap = map.size <= 76 ? 2 : map.size <= 152 ? 3 : 4
-        return n < GameState.maxArmies && n < cap
+        return all.count < GameState.maxArmies && n < cap
     }
     /// The hero count frozen at the start of the turn (AI +0x160, 0x47bfb0): the heroes of its
     /// armies and of its garrisons that hold someone alive.

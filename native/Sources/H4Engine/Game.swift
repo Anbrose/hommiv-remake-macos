@@ -276,6 +276,31 @@ public final class Hero {
     /// The hero's class (0...47, table.skill_weights order), -1 unknown.
     public var heroClass = -1
     public var home: (x: Int, y: Int) = (0, 0)   // where a beaten hero regroups
+    /// The army's patrol (creature array +0x40 type, +0x44 radius, +0x30 home: the cell it was
+    /// placed on, 0x640ae0). nil: the constructor's (0x63f42b) type 0, radius 255 -- no limit.
+    public var patrol: Patrol? = nil
+    public struct Patrol: Equatable {
+        /// 0 none, 1 guard (always radius 3), 2 patrol (the map's radius) [names inferred].
+        public var type: Int
+        /// Cells; 255 = no limit (0x642110 tests the byte against 0xff, else signed).
+        public var radius: Int
+        public var home: (x: Int, y: Int)
+        public init(type: Int, radius: Int, home: (x: Int, y: Int)) { self.type = type; self.radius = radius; self.home = home }
+        /// A placed army's: the record's type and radius (MapObject.patrol), its home the cell it
+        /// is placed on (0x640ae0 at placement: the home is still unset, -1).
+        public init?(placed o: MapObject) {
+            guard let p = o.patrol else { return nil }
+            self.init(type: p.type, radius: p.radius, home: (o.x, o.y))
+        }
+        public static func == (a: Patrol, b: Patrol) -> Bool { a.type == b.type && a.radius == b.radius && a.home == b.home }
+        /// 0x642110: a destination is the army's when it lies within the radius of its home
+        /// (dx² + dy² <= r², the level not compared); radius 255 allows any.
+        public func allows(_ x: Int, _ y: Int) -> Bool {
+            guard radius != 255 else { return true }
+            let r = Int(Int8(truncatingIfNeeded: radius)), dx = x - home.x, dy = y - home.y
+            return dx * dx + dy * dy <= r * r
+        }
+    }
     public var z = 0                              // map level (0 surface, 1 underground)
     /// Aboard a ship: the ship's alignment (it draws the hero as adv_actor.ships.<alignment>).
     public var boat: String? = nil

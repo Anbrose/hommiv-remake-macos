@@ -89,7 +89,9 @@ extension GameState {
             return ka < kb
         }.map { tables?.creature($0.creature)?.name ?? $0.creature }
     }
-    /// A new army carrier for creatures without a hero, standing where `at` stands.
+    /// A new army carrier for creatures without a hero, standing where `at` stands. It has no
+    /// patrol: the army screen's new army is a fresh t_army (0x528c90 -> ctor 0x51fa90 ->
+    /// 0x63f3c0: type 0, radius 255), not a copy of the one it splits from.
     func heroless(like at: Hero) -> Hero {
         let h = Hero(actor: "", x: at.x, y: at.y, movement: at.movement)
         h.heroless = true; h.name = ""; h.z = at.z; h.owner = at.owner; h.facing = at.facing

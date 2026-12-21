@@ -162,7 +162,10 @@ extension GameState {
             // a rough first cut before the path search
             if let b = best, value / Float(1 + d / 20) <= b.score { return }
             guard feasible() else { return }
-            for s in stand where (s.0 == h.x && s.1 == h.y) || isVacant(s, for: h) {
+            // find_potential_destinations (0x47e3e0): a destination outside the army's patrol
+            // radius around its home is skipped (0x47e752 -> 0x642110); a guard placed on the
+            // map (type 1, radius 3) thus only goes for what lies next to its post
+            for s in stand where h.patrol?.allows(s.0, s.1) ?? true && ((s.0 == h.x && s.1 == h.y) || isVacant(s, for: h)) {
                 let path: [(x: Int, y: Int)]
                 if s.0 == h.x && s.1 == h.y { path = [] }
                 else {

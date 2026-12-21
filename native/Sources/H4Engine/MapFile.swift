@@ -32,6 +32,11 @@ public struct MapObject {
     /// A placed army's own events (t_army record v6+: three standard ones, then the timed,
     /// triggerable and continuous lists).
     public var armyEvents: [MapEvent] = []
+    /// A placed army's patrol (t_army record v4+, 0x523b8e..0x523ca1, into the creature array's
+    /// +0x40 type and +0x44 radius): `type` = the record's i8 + 1, `radius` its u8 (cells; 255 =
+    /// no limit). Unset (v5+ flag 0): a neutral army type 1 radius 3, a player's type 0 radius
+    /// 255. nil before v4 (the constructor's type 0, radius 255).
+    public var patrol: (type: Int, radius: Int)? = nil
     /// A prison's hero.
     public var prisoner: MapHero? = nil
     /// An obelisk marker's radius for the dig site.
@@ -484,6 +489,7 @@ public struct MapFile {
             o.owner = owner == 6 ? nil : owner
             o.boat = armyBoat(d, at: rd.pos, version: v)
             o.armyEvents = armyEvents(d, at: rd.pos, version: v)
+            o.patrol = armyPatrol(d, at: rd.pos, version: v, owner: owner)
             out.append(o)
         }
         return out
@@ -502,6 +508,22 @@ public struct MapFile {
             return out
         } catch { return [] }
     }
+    /// A t_army record's patrol (0x523b8e..0x523ca1): v5+ a u8 "set" flag; set (or v4) an i8
+    /// type - 1 and a u8 radius. Unset: type 1 for a neutral army (owner 6), else type 0 and
+    /// radius 255 (-1). A negative radius byte resets the type to 0 (0x523c81); type 1 always
+    /// gets radius 3 (0x523c94: `cmp [esi+0xa8], 1`, then 0x6420f0(3)). nil before v4.
+    static func armyPatrol(_ d: Data, at start: Int, version v: Int, owner: Int) -> (type: Int, radius: Int)? {
+        guard v >= 4 else { return nil }
+        var sr = ScriptReader(d, at: start)
+        do {
+            if v >= 5, try sr.byte() == 0 { return owner == 6 ? (1, 3) : (0, 255) }
+            var type = Int(Int8(truncatingIfNeeded: try sr.byte())) + 1
+            let radius = Int(try sr.byte())
+            if radius >= 128 { type = 0 }
+            return (type, type == 1 ? 3 : radius)
+        } catch { return nil }
+    }
+
     /// What follows a t_army record's creature array (0x523b8e..0x523e81): v4+ the formation
     /// (v5+ a u8 "set" flag first; when 0 nothing else), i8 and u8; v6+ three standard events and
     /// the timed, triggerable and continuous lists; v7+ i8 ship alignment (-1 none). Returns

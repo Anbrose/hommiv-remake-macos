@@ -109,6 +109,8 @@ public struct SaveGame: Codable {
         // (added with the corrected hero sex: +0x634, 1 male; absent: a save that may hold a map
         // hero drawn with the other sex, put right from its table.heroes record on load)
         public var male: Bool?
+        /// Hero.patrol: type, radius, home x, home y (absent: none).
+        public var patrol: [Int]? = nil
     }
     public struct TownState: Codable {
         public var x, y: Int
@@ -359,6 +361,7 @@ extension SaveGame {
         st.spells = Array(h.spells).sorted()
         st.adventureEffects = h.adventureEffects.isEmpty ? nil : h.adventureEffects.sorted()
         if !h.heroless, h.actor.hasPrefix("hero.") { st.male = h.isMale }
+        st.patrol = h.patrol.map { [$0.type, $0.radius, $0.home.x, $0.home.y] }
         return st
     }
     /// A saved hero; `tables` puts right the sex of a hero saved before the sex fix (`male` absent):
@@ -378,6 +381,7 @@ extension SaveGame {
         h.owner = st.owner ?? 0
         h.boat = st.boat
         h.heroless = st.heroless ?? false; h.listRank = st.listRank ?? 0
+        if let p = st.patrol, p.count == 4 { h.patrol = Hero.Patrol(type: p[0], radius: p[1], home: (p[2], p[3])) }
         if let b = st.bonuses, b.count >= 7 {
             h.attackBonus = b[0]; h.defenseBonus = b[1]; h.speedBonus = b[2]; h.spellPointBonus = b[3]; h.dreamTeachers = b[4]
             h.spellPoints = b[5] < 0 ? nil : b[5]; h.manaRestoredToday = b[6]

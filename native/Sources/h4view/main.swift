@@ -228,6 +228,7 @@ func makeSession(_ args: [String]) throws -> GameSession {
         let h = game.mapHeroless(stacks, x: o.x, y: o.y, z: o.level, owner: map.humanColour, boat: o.boat.map { ["life", "order", "death", "chaos", "nature", "might"][$0] })
         if let m = movementLeft { h.movement = m }
         h.backpack = o.armyArtifacts
+        h.patrol = Hero.Patrol(placed: o)
         bands.append(h)
         lap("heroless army \(stacks.map { "\($0.count)x\($0.creature)" }) at (\(o.x),\(o.y))")
     }
@@ -236,6 +237,7 @@ func makeSession(_ args: [String]) throws -> GameSession {
         let hero = all.removeFirst()
         hero.companions = all
         hero.home = (o.x, o.y); hero.z = o.level
+        hero.patrol = Hero.Patrol(placed: o)
         hero.army = (o.army ?? []).compactMap { $0 }.compactMap { s in
             s.creature < RuleTables.creatureIds.count ? Hero.Stack(creature: RuleTables.creatureIds[s.creature], count: s.count) : nil }
         hero.maxMovement = game.armyMovement(hero); hero.movement = hero.maxMovement
@@ -297,6 +299,7 @@ func makeSession(_ args: [String]) throws -> GameSession {
         guard !stacks.isEmpty else { continue }
         let e = game.mapHeroless(stacks, x: o.x, y: o.y, z: o.level, owner: o.owner ?? 1, boat: o.boat.map { ["life", "order", "death", "chaos", "nature", "might"][$0] })
         e.backpack = o.armyArtifacts   // what its stacks carry (the creatures' backpacks)
+        e.patrol = Hero.Patrol(placed: o)   // a guard keeps to its post (AI.aiTarget)
         game.place(enemy: e)
     }
     for o in map.objects where o.type == "hero_army" && o.owner != map.humanColour && !o.heroes.isEmpty && o.level < scenes.count {
@@ -305,6 +308,7 @@ func makeSession(_ args: [String]) throws -> GameSession {
         var all = o.heroes.map { Hero.fromMap($0, alignment: align, x: o.x, y: o.y, tables: game.tables, random: &game.random) }
         let e = all.removeFirst()
         e.companions = all; e.owner = o.owner ?? 1; e.z = o.level; e.home = (o.x, o.y)
+        e.patrol = Hero.Patrol(placed: o)
         e.army = (o.army ?? []).compactMap { $0 }.compactMap { s in s.creature < RuleTables.creatureIds.count ? Hero.Stack(creature: RuleTables.creatureIds[s.creature], count: s.count) : nil }
         if let b = o.boat { e.boat = ["life", "order", "death", "chaos", "nature", "might"][b] }
         e.maxMovement = game.armyMovement(e); e.movement = e.maxMovement
@@ -342,8 +346,8 @@ func makeSession(_ args: [String]) throws -> GameSession {
         }
     }
     if ProcessInfo.processInfo.environment["H4DEBUG"] != nil {
-        for o in game.map.objects where o.type == "hero_army" {
-            print("hero army of player \(o.owner ?? -1) at (\(o.x),\(o.y)): stacks \(o.army?.compactMap { $0 }.map { "\($0.count)x\($0.creature)" } ?? []) heroes \(o.heroes.map { "lv\($0.level) class \($0.heroClass) portrait \($0.portrait) '\($0.name)' skills \($0.skills.map { "\($0)" } ?? "random") equipped \($0.equipped) backpack \($0.backpack)" })")
+        for o in game.map.objects where o.type == "hero_army" || o.type == "army" {
+            print("hero army of player \(o.owner ?? -1) at (\(o.x),\(o.y)) patrol \(o.patrol.map { "\($0.type)/\($0.radius)" } ?? "-"): stacks \(o.army?.compactMap { $0 }.map { "\($0.count)x\($0.creature)" } ?? []) heroes \(o.heroes.map { "lv\($0.level) class \($0.heroClass) portrait \($0.portrait) '\($0.name)' skills \($0.skills.map { "\($0)" } ?? "random") equipped \($0.equipped) backpack \($0.backpack)" })")
         }
     }
     if ProcessInfo.processInfo.environment["H4AMBIENT"] != nil {   // debugging aid: the objects that have an ambient sound
